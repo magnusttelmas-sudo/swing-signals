@@ -4,6 +4,8 @@
 // Sources: Yahoo (browser-style cookie + crumb), then per-asset backups:
 //   crypto → Binance data mirror / Coinbase · gold → PAXG · FX → ECB (Frankfurter)
 //   US stocks, ETFs, Nasdaq indices → Nasdaq.com
+// Optional: set TWELVEDATA_KEY in Vercel → Settings → Environment Variables (free plan) for
+//   intraday US stocks, FX and gold, plus proper daily candles for FX and gold.
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const SYM = /^[A-Za-z0-9.\-=^]{1,24}$/;
@@ -152,15 +154,74 @@ async function backup(symbol, iv) {
   let m;
   if ((m = s.match(/^([A-Z0-9]{2,10})-USD$/))) return pack(symbol, 'crypto exchange', await binance(m[1] + 'USDT', false, iv), iv, { currency: 'USD', type: 'CRYPTOCURRENCY' });
   if (s === 'GC=F' || s === 'XAUUSD=X') return pack(symbol, 'PAXG (gold token)', await binance('PAXGUSDT', true, iv), iv, { currency: 'USD', type: 'FUTURE' });
-  if (iv !== '1d') throw new Error('no intraday backup for this market');
+  if (iv !== '1d') throw new Error(TD_KEY ? 'intraday for this market needs a paid Twelve Data plan' : 'no intraday backup for this market (add a free Twelve Data key)');
   if ((m = s.match(/^([A-Z]{3})([A-Z]{3})=X$/))) return pack(symbol, 'ECB rates', await frankfurter(m[1], m[2]), iv, { type: 'CURRENCY' });
   const us = US_PROXY[s] || s;   // European stocks → their US listing (priced in USD)
   return pack(symbol, us === s ? 'nasdaq.com' : `nasdaq.com (${us}, USD)`, await nasdaq(us), iv, { currency: 'USD', type: NASDAQ_INDEX[us] ? 'INDEX' : 'EQUITY' });
 }
 
-async function one(symbol, iv) {
+/* ---------- Twelve Data (free key, 8 symbols / minute, 800 / day) ---------- */
+const TD_KEY = process.env.TWELVEDATA_KEY || '';
+const TD_IV = { '1d': '1day', '60m': '1h', '15m': '15min', '5m': '5min' };
+const TD_TTL = { '1d': 20 * 60e3, '60m': 10 * 60e3, '15m': 5 * 60e3, '5m': 2 * 60e3 };
+const TD_ETF = { '^GSPC': 'SPY', '^NDX': 'QQQ', '^IXIC': 'QQQ', '^DJI': 'DIA', '^RUT': 'IWM' };
+function tdSymbol(sym, iv) {
+  const u = sym.toUpperCase(); let m;
+  if (u === 'GC=F' || u === 'XAUUSD=X') return { td: 'XAU/USD', label: 'Twelve Data · XAU/USD spot' };
+  if (u === 'SI=F') return { td: 'XAG/USD', label: 'Twelve Data · XAG/USD spot' };
+  if ((m = u.match(/^([A-Z]{3})([A-Z]{3})=X$/))) return { td: `${m[1]}/${m[2]}`, label: 'Twelve Data' };
+  if (iv === '1d') return null;                                   // daily stocks/indices: free backups already work
+  if (TD_ETF[u]) return { td: TD_ETF[u], label: `Twelve Data · ${TD_ETF[u]} ETF (tracks the index)` };
+  if (/^[A-Z]{1,5}$/.test(u)) return { td: u, label: 'Twelve Data' };
+  return null;                                                    // non-US stocks need a paid plan
+}
+let TD_OFF_UNTIL = 0, TD_MIN = { m: -1, used: 0 };
+function tdTake(n) {
+  const m = Math.floor(Date.now() / 60e3);
+  if (TD_MIN.m !== m) TD_MIN = { m, used: 0 };
+  const k = Math.max(0, Math.min(n, 8 - TD_MIN.used)); TD_MIN.used += k; return k;
+}
+async function twelve(items, iv, out) {
+  const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(items.map(x => x.td).join(','))}&interval=${TD_IV[iv]}&outputsize=${iv === '1d' ? 500 : 400}&timezone=UTC&order=asc&apikey=${encodeURIComponent(TD_KEY)}`;
+  let j;
+  try { j = await get(url, { ms: 9000 }); }
+  catch (e) { for (const x of items) out[x.s] = new Error('Twelve Data ' + e.message); return; }
+  const per = items.length === 1 && (j.values || j.status === 'error') ? { [items[0].td]: j } : j;
+  if (j.status === 'error' && j.code === 429) { const daily = /day/i.test(j.message || ''); TD_OFF_UNTIL = daily ? Date.parse(new Date(Date.now() + 86400e3).toISOString().slice(0, 10)) : (Math.floor(Date.now() / 60e3) + 1) * 60e3; }
+  for (const x of items) {
+    const r = per[x.td];
+    if (!r || r.status === 'error' || !r.values) {
+      const msg = (r && r.message) || (j && j.message) || 'no data';
+      if (r && r.code === 429) TD_OFF_UNTIL = /day/i.test(msg) ? Date.parse(new Date(Date.now() + 86400e3).toISOString().slice(0, 10)) : (Math.floor(Date.now() / 60e3) + 1) * 60e3;
+      out[x.s] = new Error('Twelve Data: ' + msg.slice(0, 120)); continue;
+    }
+    try {
+      const bars = r.values.map(v => [Date.parse(v.datetime.replace(' ', 'T') + (v.datetime.length > 10 ? 'Z' : 'T12:00:00Z')) / 1000, +v.open, +v.high, +v.low, +v.close, +(v.volume || 0)]);
+      const d = pack(x.s, x.label, bars, iv, { currency: (r.meta && r.meta.currency) || (r.meta && r.meta.currency_quote) || 'USD', type: /\//.test(x.td) ? 'CURRENCY' : 'EQUITY' });
+      CACHE.set(x.s + '|' + iv, { t: Date.now(), d });
+      out[x.s] = d;
+    } catch (e) { out[x.s] = new Error('Twelve Data: ' + e.message); }
+  }
+}
+// fetch everything the free plan allows this minute; oldest-cached first so all markets rotate in
+async function viaTwelve(list, iv, results) {
+  const todo = list.map(s => ({ s, ...tdSymbol(s, iv), age: (CACHE.get(s + '|' + iv) || { t: 0 }).t })).sort((a, b) => a.age - b.age);
+  const k = Date.now() < TD_OFF_UNTIL ? 0 : tdTake(todo.length);
+  const now = todo.slice(0, k), later = todo.slice(k), out = {};
+  if (now.length) await twelve(now, iv, out);
+  await Promise.all(todo.map(async x => {
+    const got = out[x.s];
+    if (got && !(got instanceof Error)) { results[x.s] = got; return; }
+    const hit = CACHE.get(x.s + '|' + iv);
+    try { results[x.s] = await one(x.s, iv, true); return; } catch (e) {}       // Yahoo / free backups
+    if (hit) { results[x.s] = { ...hit.d, stale: true }; return; }
+    results[x.s] = { error: got ? got.message : 'Queued: the free Twelve Data plan loads 8 markets per minute, this one arrives on the next refresh' };
+  }));
+}
+
+async function one(symbol, iv, skipCache) {
   const key = symbol + '|' + iv, hit = CACHE.get(key);
-  if (hit && Date.now() - hit.t < TTL[iv]) return hit.d;
+  if (!skipCache && hit && Date.now() - hit.t < TTL[iv]) return hit.d;
   let d;
   try { d = await yahoo(symbol, iv); }
   catch (e) {
@@ -195,13 +256,24 @@ module.exports = async (req, res) => {
     if (!list.length || list.some(s => !SYM.test(s))) return res.status(400).json({ error: 'Use ?symbols=AAPL,MSFT (Yahoo symbols) or ?search=apple' });
     const iv = IV_SEC[q.interval] ? q.interval : '1d';
     const results = {};
+    let rest = list;
+    if (TD_KEY) {
+      const tdList = [];
+      for (const s of list) {
+        if (!tdSymbol(s, iv)) continue;
+        const hit = CACHE.get(s + '|' + iv);
+        if (hit && Date.now() - hit.t < TD_TTL[iv]) results[s] = hit.d; else tdList.push(s);
+      }
+      if (tdList.length) await viaTwelve(tdList, iv, results);
+      rest = list.filter(s => !tdSymbol(s, iv));
+    }
     // 4 at a time with small gaps, so we don't look like a bot
-    for (let i = 0; i < list.length; i += 4) {
-      await Promise.all(list.slice(i, i + 4).map(async s => {
+    for (let i = 0; i < rest.length; i += 4) {
+      await Promise.all(rest.slice(i, i + 4).map(async s => {
         try { results[s] = await one(s, iv); }
         catch (e) { results[s] = { error: e.message }; }
       }));
-      if (i + 4 < list.length) await sleep(120);
+      if (i + 4 < rest.length) await sleep(120);
     }
     res.setHeader('Cache-Control', iv === '1d' ? 's-maxage=120, stale-while-revalidate=600' : 's-maxage=20, stale-while-revalidate=60');
     return res.status(200).json({ ts: Date.now(), results });
