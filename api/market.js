@@ -1,5 +1,5 @@
 // Vercel serverless function — free tier, no API keys.
-//   /api/market?symbols=AAPL,GC=F,^GSPC   → daily bars + live price per symbol
+//   /api/market?symbols=AAPL,GC=F,^GSPC&interval=1d|60m|15m|5m   → candles + live price per symbol
 //   /api/market?search=apple               → ticker search
 // Sources: Yahoo (browser-style cookie + crumb), then per-asset backups:
 //   crypto → Binance data mirror / Coinbase · gold → PAXG · FX → ECB (Frankfurter)
@@ -8,7 +8,9 @@
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const SYM = /^[A-Za-z0-9.\-=^]{1,24}$/;
 const CACHE = new Map();            // survives between calls while the function is warm
-const TTL = 5 * 60e3;
+const TTL = { '1d': 5 * 60e3, '60m': 90e3, '15m': 45e3, '5m': 30e3 };
+const IV_SEC = { '1d': 86400, '60m': 3600, '15m': 900, '5m': 300 };
+const RANGE = { '1d': '2y', '60m': '6mo', '15m': '1mo', '5m': '5d' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function get(url, { as = 'json', ms = 8000, headers = {} } = {}) {
@@ -23,14 +25,20 @@ async function get(url, { as = 'json', ms = 8000, headers = {} } = {}) {
 }
 const iso = s => new Date(s * 1000).toISOString().slice(0, 10);
 const todayUTC = () => new Date().toISOString().slice(0, 10);
-function pack(symbol, source, bars, extra = {}) {
+function prevDayClose(bars, iv, gmtoff = 0) {
+  if (iv === '1d') return bars[bars.length - 2][4];
+  const day = t => Math.floor((t + gmtoff) / 86400), d0 = day(bars[bars.length - 1][0]);
+  for (let i = bars.length - 2; i >= 0; i--) if (day(bars[i][0]) < d0) return bars[i][4];
+  return bars[0][1];
+}
+function pack(symbol, source, bars, iv, extra = {}) {
   bars = bars.filter(b => b.slice(1, 5).every(Number.isFinite) && b[4] > 0).sort((a, b) => a[0] - b[0]).slice(-520);
   if (bars.length < 2) throw new Error('no bars');
-  const last = bars[bars.length - 1];
+  const last = bars[bars.length - 1], now = Date.now() / 1000;
   return {
-    symbol, source, name: symbol, currency: '', exchange: source, type: '', tz: 'UTC',
-    price: last[4], priceTime: last[0], prevClose: bars[bars.length - 2][4],
-    partial: iso(last[0]) === todayUTC(), bars, ...extra,
+    symbol, source, name: symbol, currency: '', exchange: source, type: '', tz: 'UTC', iv,
+    price: last[4], priceTime: last[0], prevClose: prevDayClose(bars, iv),
+    partial: iv === '1d' ? iso(last[0]) === todayUTC() : now < last[0] + IV_SEC[iv], bars, ...extra,
   };
 }
 
@@ -48,7 +56,7 @@ async function yahooAuth(force) {
   } catch (e) { AUTH = { cookie: '', crumb: '', t: Date.now() }; }
   return AUTH;
 }
-function normalizeYahoo(r, symbol) {
+function normalizeYahoo(r, symbol, iv) {
   const m = r.meta || {}, ts = r.timestamp || [];
   const q = (r.indicators && r.indicators.quote && r.indicators.quote[0]) || {};
   const bars = [];
@@ -58,28 +66,29 @@ function normalizeYahoo(r, symbol) {
     bars.push([ts[i], o, Math.max(h, o, c), Math.min(l, o, c), c, (q.volume && q.volume[i]) || 0]);
   }
   if (bars.length < 2) throw new Error('no bars');
+  bars.splice(0, Math.max(0, bars.length - 520));
   const now = Date.now() / 1000, tp = m.currentTradingPeriod && m.currentTradingPeriod.regular, lastT = bars[bars.length - 1][0];
-  const partial = tp && tp.start && tp.end ? now < tp.end && lastT >= tp.start - 6 * 3600 : iso(lastT) === todayUTC();
+  const partial = iv !== '1d' ? now < lastT + IV_SEC[iv] : tp && tp.start && tp.end ? now < tp.end && lastT >= tp.start - 6 * 3600 : iso(lastT) === todayUTC();
   return {
     symbol, source: 'yahoo', name: m.longName || m.shortName || symbol,
     currency: m.currency || '', exchange: m.fullExchangeName || m.exchangeName || '', type: m.instrumentType || '', tz: m.exchangeTimezoneName || 'UTC',
     price: Number.isFinite(m.regularMarketPrice) ? m.regularMarketPrice : bars[bars.length - 1][4], priceTime: m.regularMarketTime || lastT,
-    prevClose: bars[bars.length - 2][4], partial, bars,
+    prevClose: prevDayClose(bars, iv, m.gmtoffset || 0), partial, bars, iv,
   };
 }
 let YAHOO_OFF_UNTIL = 0;   // circuit breaker: if Yahoo rate-limits us, use backups for 2 minutes
-async function yahoo(symbol) {
+async function yahoo(symbol, iv) {
   if (Date.now() < YAHOO_OFF_UNTIL) throw new Error('Yahoo rate-limited');
   let err;
   for (let attempt = 0; attempt < 2; attempt++) {
     const a = await yahooAuth(attempt === 1);
     const host = attempt ? 'query1' : 'query2';
-    const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d&includePrePost=false${a.crumb ? '&crumb=' + encodeURIComponent(a.crumb) : ''}`;
+    const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${RANGE[iv]}&interval=${iv}&includePrePost=false${a.crumb ? '&crumb=' + encodeURIComponent(a.crumb) : ''}`;
     try {
       const j = await get(url, { ms: 5000, headers: a.cookie ? { Cookie: a.cookie } : {} });
       const r = j && j.chart && j.chart.result && j.chart.result[0];
       if (!r) { const e = new Error((j && j.chart && j.chart.error && j.chart.error.description) || 'not found'); e.status = 404; throw e; }
-      return normalizeYahoo(r, symbol);
+      return normalizeYahoo(r, symbol, iv);
     } catch (e) {
       err = e;
       if (e.status === 404) break;
@@ -91,21 +100,24 @@ async function yahoo(symbol) {
 }
 
 /* ---------- backups ---------- */
-async function binance(pair, dropWeekends) {
+const BIV = { '1d': '1d', '60m': '1h', '15m': '15m', '5m': '5m' };
+function goldClosed(t) { const d = new Date(t * 1000), wd = d.getUTCDay(), h = d.getUTCHours(); return wd === 6 || (wd === 5 && h >= 22) || (wd === 0 && h < 23); }
+async function binance(pair, dropWeekends, iv = '1d') {
   const parse = j => j.map(k => [k[0] / 1000, +k[1], +k[2], +k[3], +k[4], +k[5]]);
   let bars;
-  try { bars = parse(await get(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=1d&limit=600`)); }
+  try { bars = parse(await get(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${BIV[iv]}&limit=600`)); }
   catch (e) {
     const cb = pair.replace(/USDT$/, '-USD');
     const end = Math.floor(Date.now() / 1000), out = [];
+    const g = IV_SEC[iv];
     for (let i = 0; i < 2; i++) {   // Coinbase: max 300 candles per call
-      const e2 = end - i * 300 * 86400, s2 = e2 - 300 * 86400;
-      const j = await get(`https://api.exchange.coinbase.com/products/${cb}/candles?granularity=86400&start=${new Date(s2 * 1000).toISOString()}&end=${new Date(e2 * 1000).toISOString()}`);
+      const e2 = end - i * 300 * g, s2 = e2 - 300 * g;
+      const j = await get(`https://api.exchange.coinbase.com/products/${cb}/candles?granularity=${g}&start=${new Date(s2 * 1000).toISOString()}&end=${new Date(e2 * 1000).toISOString()}`);
       out.push(...j.map(k => [k[0], +k[3], +k[2], +k[1], +k[4], +k[5]]));
     }
     bars = [...new Map(out.map(b => [b[0], b])).values()];
   }
-  if (dropWeekends) bars = bars.filter(b => { const d = new Date(b[0] * 1000).getUTCDay(); return d !== 0 && d !== 6; });
+  if (dropWeekends) bars = iv === '1d' ? bars.filter(b => { const d = new Date(b[0] * 1000).getUTCDay(); return d !== 0 && d !== 6; }) : bars.filter(b => !goldClosed(b[0]));
   return bars;
 }
 async function frankfurter(from, to) {
@@ -135,26 +147,27 @@ async function nasdaq(symbol) {
   throw lastErr;
 }
 const US_PROXY = { 'ASML.AS': 'ASML', 'SAP.DE': 'SAP', 'MC.PA': 'LVMUY', 'AIR.PA': 'EADSY', 'SIE.DE': 'SIEGY', 'NOVO-B.CO': 'NVO', 'SHEL.L': 'SHEL', 'AZN.L': 'AZN' };
-async function backup(symbol) {
+async function backup(symbol, iv) {
   const s = symbol.toUpperCase();
   let m;
-  if ((m = s.match(/^([A-Z0-9]{2,10})-USD$/))) return pack(symbol, 'crypto exchange', await binance(m[1] + 'USDT'), { currency: 'USD', type: 'CRYPTOCURRENCY' });
-  if (s === 'GC=F' || s === 'XAUUSD=X') return pack(symbol, 'PAXG (gold token)', await binance('PAXGUSDT', true), { currency: 'USD', type: 'FUTURE' });
-  if ((m = s.match(/^([A-Z]{3})([A-Z]{3})=X$/))) return pack(symbol, 'ECB rates', await frankfurter(m[1], m[2]), { type: 'CURRENCY' });
+  if ((m = s.match(/^([A-Z0-9]{2,10})-USD$/))) return pack(symbol, 'crypto exchange', await binance(m[1] + 'USDT', false, iv), iv, { currency: 'USD', type: 'CRYPTOCURRENCY' });
+  if (s === 'GC=F' || s === 'XAUUSD=X') return pack(symbol, 'PAXG (gold token)', await binance('PAXGUSDT', true, iv), iv, { currency: 'USD', type: 'FUTURE' });
+  if (iv !== '1d') throw new Error('no intraday backup for this market');
+  if ((m = s.match(/^([A-Z]{3})([A-Z]{3})=X$/))) return pack(symbol, 'ECB rates', await frankfurter(m[1], m[2]), iv, { type: 'CURRENCY' });
   const us = US_PROXY[s] || s;   // European stocks → their US listing (priced in USD)
-  return pack(symbol, us === s ? 'nasdaq.com' : `nasdaq.com (${us}, USD)`, await nasdaq(us), { currency: 'USD', type: NASDAQ_INDEX[us] ? 'INDEX' : 'EQUITY' });
+  return pack(symbol, us === s ? 'nasdaq.com' : `nasdaq.com (${us}, USD)`, await nasdaq(us), iv, { currency: 'USD', type: NASDAQ_INDEX[us] ? 'INDEX' : 'EQUITY' });
 }
 
-async function one(symbol) {
-  const hit = CACHE.get(symbol);
-  if (hit && Date.now() - hit.t < TTL) return hit.d;
+async function one(symbol, iv) {
+  const key = symbol + '|' + iv, hit = CACHE.get(key);
+  if (hit && Date.now() - hit.t < TTL[iv]) return hit.d;
   let d;
-  try { d = await yahoo(symbol); }
+  try { d = await yahoo(symbol, iv); }
   catch (e) {
-    try { d = await backup(symbol); }
+    try { d = await backup(symbol, iv); }
     catch (e2) { if (hit) return { ...hit.d, stale: true }; throw new Error(`${e.message}; backup: ${e2.message}`); }
   }
-  CACHE.set(symbol, { t: Date.now(), d });
+  CACHE.set(key, { t: Date.now(), d });
   return d;
 }
 
@@ -180,16 +193,17 @@ module.exports = async (req, res) => {
     }
     const list = [...new Set(String(q.symbols || q.symbol || '').split(',').map(s => s.trim()).filter(Boolean))].slice(0, 30);
     if (!list.length || list.some(s => !SYM.test(s))) return res.status(400).json({ error: 'Use ?symbols=AAPL,MSFT (Yahoo symbols) or ?search=apple' });
+    const iv = IV_SEC[q.interval] ? q.interval : '1d';
     const results = {};
     // 4 at a time with small gaps, so we don't look like a bot
     for (let i = 0; i < list.length; i += 4) {
       await Promise.all(list.slice(i, i + 4).map(async s => {
-        try { results[s] = await one(s); }
+        try { results[s] = await one(s, iv); }
         catch (e) { results[s] = { error: e.message }; }
       }));
       if (i + 4 < list.length) await sleep(120);
     }
-    res.setHeader('Cache-Control', 's-maxage=120, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', iv === '1d' ? 's-maxage=120, stale-while-revalidate=600' : 's-maxage=20, stale-while-revalidate=60');
     return res.status(200).json({ ts: Date.now(), results });
   } catch (e) {
     return res.status(502).json({ error: e.message });
