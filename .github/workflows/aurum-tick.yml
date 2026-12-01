@@ -1,0 +1,15 @@
+# Keeps the Aurum gold terminal (aurum branch → https://aurum-jade-kappa.vercel.app) updated 24/7:
+# every 5 minutes it asks Aurum to fetch new prices, check for BUY/SELL signals and send Telegram alerts.
+# GitHub only runs schedules from the default branch, which is why this file lives on main.
+# The endpoint throttles itself (max once per 4 minutes), so no secret is needed.
+name: Aurum live update
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl -sS --max-time 90 https://aurum-jade-kappa.vercel.app/api/cron/tick
