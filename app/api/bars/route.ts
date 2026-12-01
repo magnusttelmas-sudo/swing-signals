@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { loadBars } from "@/lib/data/store";
 import { Features } from "@/lib/quant/features";
 import { keyLevels } from "@/lib/quant/levels";
-import { q } from "@/lib/db";
+import { q, q1 } from "@/lib/db";
+import { getRiskSettings, getCosts } from "@/lib/notify/settings";
+import { positionSize } from "@/lib/signals/risk";
 import { TIMEFRAMES, TF_MINUTES, type TF } from "@/lib/config";
 export const dynamic = "force-dynamic";
 
@@ -26,6 +28,15 @@ export async function GET(req: Request) {
     FROM signals WHERE status <> 'cancelled' AND bar_ts >= to_timestamp($1/1000.0) - interval '7 days' ORDER BY bar_ts`, [from]);
   // bot heartbeat: one entry per finished live update, so the chart can show "still checking, nothing to do"
   const checks = await q<any>(`SELECT extract(epoch from started_at)*1000 t FROM job_log WHERE job='tick' AND ok AND started_at >= to_timestamp($1/1000.0) ORDER BY started_at`, [from]);
+  // the one trade the bot is in right now (one-position rule), with a size from the user's risk settings
+  const active = await q1<any>(`SELECT id, side, timeframe, horizon, tier, entry_low, entry_high, stop, target, rr, status, fill_price, (stats->>'winRate')::float win, (stats->>'breakeven')::float be, (stats->>'n')::int n,
+    explanation->'why'->>0 why, extract(epoch from max_hold_until)*1000 hold_until FROM signals WHERE status IN ('pending','open') ORDER BY created_at LIMIT 1`);
+  let plan = null;
+  if (active) {
+    const [risk, costs] = await Promise.all([getRiskSettings(), getCosts()]);
+    const entry = active.fill_price ?? (active.entry_low + active.entry_high) / 2;
+    plan = { ...active, hold_until: Number(active.hold_until), entry, capital: risk.capital, size: positionSize(entry, active.stop, risk, costs.spread + 2 * costs.slippage) };
+  }
   const num = (x: any) => (x == null ? NaN : Number(x));
   const trades = [
     ...wf.map((t) => ({ ...t, entry_ts: num(t.entry_ts), exit_ts: num(t.exit_ts), kind: "backtest" })),
@@ -34,6 +45,6 @@ export async function GET(req: Request) {
   return NextResponse.json({
     bars: bars.map(({ t, o, h, l, c }) => ({ t, o, h, l, c })),
     sources: [...new Set(bars.map((b) => b.src))],
-    levels, trades, checks: checks.map((c) => Number(c.t)),
+    levels, trades, plan, checks: checks.map((c) => Number(c.t)),
   });
 }

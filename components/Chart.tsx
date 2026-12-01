@@ -9,7 +9,7 @@ import { sma, ema, bollinger, rsi, macd } from "@/lib/quant/indicators";
 type Bar = { t: number; o: number; h: number; l: number; c: number; src?: string };
 type Lvl = { price: number; type: string; touches: number };
 type Trade = { id: number; strategy: string; side: string; entry_ts: number; exit_ts: number; entry: number; exit: number; stop: number; target: number; r: number; outcome: string; kind: "backtest" | "live"; tier?: string; status?: string; src_tf?: string; horizon?: string; entry_low?: number; entry_high?: number; hold_until?: number; why?: string };
-type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; trades: Trade[]; checks?: number[]; sources: string[] };
+type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; trades: Trade[]; checks?: number[]; sources: string[]; plan?: any };
 
 const TFS = ["1min", "5min", "15min", "1h", "4h", "1day", "1week"];
 const C = { up: "#0a9b6a", down: "#e0484d", gold: "#b07d2b", grid: "#f1f1f4", text: "#86868b", blue: "#2f6fec", violet: "#8b5cf6" };
@@ -27,7 +27,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
   const [tf, setTf] = useState(initialTf);
   const [data, setData] = useState<Payload | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [ov, setOv] = useState({ sma: true, bb: false, ema: false, levels: true, trades: false, live: true, wait: true, rsi: !compact, macd: false });
+  const [ov, setOv] = useState({ sma: true, bb: false, ema: false, levels: true, trades: false, live: true, past: false, wait: true, rsi: !compact, macd: false });
   const [sel, setSel] = useState<Trade | null>(null);
   const [live, setLive] = useState<{ price: number; src: string; stale?: boolean } | null>(null);
   const lastBar = useRef<{ t: number; o: number; h: number; l: number; c: number } | null>(null);
@@ -126,6 +126,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       if (t.kind === "live") t.entry_ts = snap(t.entry_ts);
       if (t.kind === "backtest" && !ov.trades) continue;
       if (t.kind === "live" && !ov.live) continue;
+      if (t.kind === "live" && !ov.past && !["open", "pending"].includes(t.status ?? "")) continue;
       const long = t.side === "long";
       if (t.kind === "live") {
         // several strategies agreeing on the same candle = one marker, not a stack of labels
@@ -204,7 +205,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
         <div className="seg">{TFS.map((x) => <button key={x} className={tf === x ? "on" : ""} onClick={() => setTf(x)}>{x.replace("min", "m").replace("1day", "1D").replace("1week", "1W")}</button>)}</div>
         {!compact && (
           <div className="row" style={{ gap: 12 }}>
-            {([["sma", "SMA 50/200"], ["ema", "EMA 20"], ["bb", "Bollinger"], ["levels", "S/R"], ["rsi", "RSI"], ["macd", "MACD"], ["trades", "Backtest trades"], ["live", "Live signals"], ["wait", "Bot checks (WAIT)"]] as const).map(([k, l]) => (
+            {([["sma", "SMA 50/200"], ["ema", "EMA 20"], ["bb", "Bollinger"], ["levels", "S/R"], ["rsi", "RSI"], ["macd", "MACD"], ["trades", "Backtest trades"], ["live", "Current trade"], ["past", "Past trades"], ["wait", "Bot checks (WAIT)"]] as const).map(([k, l]) => (
               <label key={k} className="check"><input type="checkbox" checked={ov[k]} onChange={() => tog(k)} />{l}</label>
             ))}
           </div>
@@ -213,31 +214,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       {err && <div className="note bad">Could not load {tf} bars: {err}</div>}
       {data && !data.bars.length && <div className="note">No {tf} data stored yet. Run the backfill (see Settings → Data).</div>}
       <div ref={box} className="chart-box" style={{ height }} />
-      {sel?.kind === "live" && (() => {
-        const long = sel.side === "long", running = ["open", "pending"].includes(sel.status ?? "");
-        const closed = ["won", "lost", "expired", "reversed"].includes(sel.status ?? "");
-        return (
-          <div className="panel"><div className="panel-b stack" style={{ gap: 8 }}>
-            <div className="row between">
-              <b className={long ? "up" : "down"} style={{ fontSize: 16 }}>{long ? "BUY" : "SHORT"} #{sel.id} · {tfl(sel.src_tf)} chart · tier {sel.tier}</b>
-              <button className="btn" onClick={() => setSel(null)}>✕</button>
-            </div>
-            <div className="muted" style={{ fontSize: 13 }}>{HOLD[sel.horizon ?? ""] ?? ""}{sel.why ? ` · ${sel.why}` : ""}</div>
-            <div style={{ fontSize: 14, lineHeight: 1.6 }}>
-              <div>1. <b>{long ? "Buy" : "Short"}</b> between <b>{sel.entry_low?.toFixed(2)}–{sel.entry_high?.toFixed(2)}</b></div>
-              <div>2. <b className="up">Close #{sel.id} in profit</b> at <b>{sel.target.toFixed(2)}</b></div>
-              <div>3. <b className="down">Close #{sel.id} at a loss</b> if price {long ? "falls" : "rises"} to <b>{sel.stop.toFixed(2)}</b></div>
-              <div>4. If neither happens, <b>close #{sel.id} by {when(sel.hold_until)}</b></div>
-            </div>
-            <div style={{ fontSize: 13 }}>
-              Status: <b>{running ? (sel.status === "pending" ? "waiting for entry" : "open — holding") : closed ? `closed at ${Number.isFinite(sel.exit) ? sel.exit.toFixed(2) : "—"} (${sel.r > 0 ? "+" : ""}${Number.isFinite(sel.r) ? sel.r.toFixed(2) : "—"}R)` : sel.status}</b>
-              {running && " · Telegram will send “CLOSE #" + sel.id + "” when it's time to exit"}
-            </div>
-            {sel.tier === "C" && <div className="muted" style={{ fontSize: 12 }}>Tier C: didn't pass the statistical test, so treat it as information, not a recommendation.</div>}
-            <a href={`/signals#s${sel.id}`} style={{ fontSize: 13 }}>Full explanation →</a>
-          </div></div>
-        );
-      })()}
+      {data && <TradeBox plan={data.plan} sel={sel?.kind === "live" && sel.id !== data.plan?.id ? sel : null} clear={() => setSel(null)} live={live?.stale ? null : live?.price ?? null} lastCheck={data.checks?.[data.checks.length - 1]} />}
       {!compact && data && (
         <div className="row muted" style={{ fontSize: 11 }}>
           <span>Source: {data.sources.join(", ") || "—"}{live && ` · live: ${live.src}${live.stale ? " (live feed down)" : ""}`}</span>
@@ -272,5 +249,58 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
         </div>
       )}
     </div>
+  );
+}
+
+const money = (x: number) => `$${Math.abs(x).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+
+function TradeBox({ plan, sel, clear, live, lastCheck }: { plan: any; sel: Trade | null; clear: () => void; live: number | null; lastCheck?: number }) {
+  // a tapped past trade: short recap
+  if (sel) {
+    const long = sel.side === "long";
+    return (
+      <div className="panel"><div className="panel-b stack" style={{ gap: 6 }}>
+        <div className="row between"><b className={long ? "up" : "down"}>Past trade: {long ? "BUY" : "SHORT"} #{sel.id} · {tfl(sel.src_tf)}</b><button className="btn" onClick={clear}>Back to current</button></div>
+        <div style={{ fontSize: 14 }}>Entry {sel.entry.toFixed(2)} · TP {sel.target.toFixed(2)} · SL {sel.stop.toFixed(2)} · {sel.status}{Number.isFinite(sel.r) ? ` (${sel.r > 0 ? "+" : ""}${sel.r.toFixed(2)}R)` : ""}</div>
+      </div></div>
+    );
+  }
+  if (!plan) {
+    return (
+      <div className="panel"><div className="panel-b">
+        <div style={{ fontSize: 22, fontWeight: 700 }}>WAIT</div>
+        <div className="muted" style={{ fontSize: 14 }}>No trade right now. The bot checks every 5 minutes{lastCheck ? ` (last check ${new Date(lastCheck).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })})` : ""} and will message you on Telegram the moment there's a BUY or SHORT.</div>
+      </div></div>
+    );
+  }
+  const long = plan.side === "long", dir = long ? 1 : -1, oz = plan.size.oz as number;
+  const win = oz * Math.abs(plan.target - plan.entry), loss = oz * Math.abs(plan.entry - plan.stop);
+  const open = plan.status === "open";
+  const pnl = open && live != null ? dir * (live - plan.entry) * oz : null;
+  const Row = ({ k, children }: { k: string; children: React.ReactNode }) => (
+    <div className="row" style={{ gap: 12, alignItems: "baseline", fontSize: 14 }}><span className="muted" style={{ width: 110, flex: "none" }}>{k}</span><span>{children}</span></div>
+  );
+  return (
+    <div className="panel" style={{ borderLeft: `4px solid ${long ? C.up : C.down}` }}><div className="panel-b stack" style={{ gap: 8 }}>
+      <div className="row between">
+        <div className="row" style={{ gap: 10, alignItems: "baseline" }}>
+          <span className={long ? "up" : "down"} style={{ fontSize: 26, fontWeight: 800 }}>{long ? "BUY" : "SHORT"}</span>
+          <span className="muted">#{plan.id} · {tfl(plan.timeframe)} chart · {HOLD[plan.horizon] ?? ""}</span>
+        </div>
+        <span className={`tier ${plan.tier}`}>{plan.tier}</span>
+      </div>
+      <Row k={open ? "Position" : "Enter"}>{open ? <>In the trade since <b>{plan.entry.toFixed(2)}</b></> : <>{long ? "Buy" : "Short"} between <b>{plan.entry_low.toFixed(2)}–{plan.entry_high.toFixed(2)}</b></>}</Row>
+      <Row k="How much"><b>{plan.size.lots.toFixed(2)} lots</b> ({oz.toFixed(0)} oz) — risks about {money(plan.size.actualRiskUsd)}, {plan.size.riskPct}% of your {money(plan.capital)}</Row>
+      <Row k="Take profit"><b className="up">Close at {plan.target.toFixed(2)}</b> (≈ +{money(win)})</Row>
+      <Row k="Stop loss"><b className="down">Close at {plan.stop.toFixed(2)}</b> (≈ −{money(loss)})</Row>
+      <Row k="Close by"><b>{when(plan.hold_until)}</b> at the latest, if neither level is hit</Row>
+      {pnl != null && <Row k="Right now">{live!.toFixed(2)} · <b className={pnl >= 0 ? "up" : "down"}>{pnl >= 0 ? "+" : "−"}{money(pnl)}</b></Row>}
+      <div className="muted" style={{ fontSize: 13 }}>
+        {plan.why ? `${plan.why}. ` : ""}Historically won {Math.round(plan.win * 100)}% of {plan.n} tests (needs {Math.round(plan.be * 100)}% to break even).
+        {plan.tier === "C" && " Tier C: not statistically proven — small size or skip."}
+      </div>
+      {plan.size.warnings.map((w: string) => <div key={w} className="note warn" style={{ fontSize: 12 }}>{w}</div>)}
+      <div className="muted" style={{ fontSize: 12 }}>Telegram sends “CLOSE #{plan.id}” when it's time to exit. Size uses your risk settings (Settings → Risk).</div>
+    </div></div>
   );
 }
