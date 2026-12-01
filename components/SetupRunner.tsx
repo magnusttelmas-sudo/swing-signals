@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 const STEPS: { job: string; part?: string; label: string }[] = [
@@ -16,11 +16,15 @@ export default function SetupRunner() {
   const router = useRouter();
   const [log, setLog] = useState<{ label: string; state: "wait" | "run" | "ok" | "err"; msg?: string }[]>([]);
   const [busy, setBusy] = useState(false);
+  const alive = useRef(true);
+  // stop the sequence when the user leaves the page (otherwise it keeps running unseen and can double up)
+  useEffect(() => () => { alive.current = false; }, []);
   async function runAll(from = 0) {
     setBusy(true);
     const L = STEPS.map((s, i) => ({ label: s.label, state: (i < from ? "ok" : "wait") as any, msg: i < from ? "skipped" : undefined }));
     setLog([...L]);
     for (let i = from; i < STEPS.length; i++) {
+      if (!alive.current) return;
       L[i].state = "run"; setLog([...L]);
       try {
         const r = await fetch("/api/admin/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(STEPS[i]) });

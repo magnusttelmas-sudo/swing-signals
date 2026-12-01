@@ -22,6 +22,12 @@ import type { Features } from "../quant/features";
 export async function research(log: (s: string) => void = console.log, opts: { skipFetch?: boolean } = {}) {
   const run = await q1<{ id: number }>(`INSERT INTO research_runs(kind) VALUES('research') RETURNING id`);
   const runId = run!.id;
+  // only one research run at a time: the later of two concurrent runs stops itself
+  const other = await q1(`SELECT id FROM research_runs WHERE kind='research' AND status='running' AND id < $1 AND started_at > now() - interval '15 minutes'`, [runId]);
+  if (other) {
+    await q(`UPDATE research_runs SET status='skipped', finished_at=now() WHERE id=$1`, [runId]);
+    throw new Error("Another research run is already in progress — this one was skipped.");
+  }
   const summary: any = { notes: [], patterns: {}, strategies: [], versionChanges: [] };
   try {
     // ---------- 1. data refresh

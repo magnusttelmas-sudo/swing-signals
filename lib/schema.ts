@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS strategy_versions (
   active       BOOLEAN NOT NULL DEFAULT true
 );
 CREATE INDEX IF NOT EXISTS sv_active ON strategy_versions(strategy, timeframe, active);
+CREATE UNIQUE INDEX IF NOT EXISTS sv_one_active ON strategy_versions(strategy, timeframe) WHERE active;
 
 CREATE TABLE IF NOT EXISTS wf_trades (
   id          BIGSERIAL PRIMARY KEY,
