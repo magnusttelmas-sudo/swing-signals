@@ -47,6 +47,7 @@ export default function AlertSettings({ initial, vapid, emailConfigured, telegra
           <label className="check"><input type="checkbox" checked={s.push} onChange={(e) => set(["push"], e.target.checked)} />Browser push</label>
           <label className="check"><input type="checkbox" checked={s.email} onChange={(e) => set(["email"], e.target.checked)} />Email {emailConfigured ? "" : <span className="muted">(server email not configured)</span>}</label>
           <label className="check"><input type="checkbox" checked={s.telegram ?? true} onChange={(e) => set(["telegram"], e.target.checked)} />Telegram direct message {telegram ? <span className="chip up">connected</span> : null}</label>
+          {telegram && <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={async () => { const r = await fetch("/api/telegram/brief", { method: "POST" }); setSaved((await r.json()).message); }}>Send briefing now</button>}
           {!telegram && (
             <div className="note">
               <b>Get alerts as a Telegram message</b>
