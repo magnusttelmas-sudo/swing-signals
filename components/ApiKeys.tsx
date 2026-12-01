@@ -16,7 +16,9 @@ export default function ApiKeys({ state }: { state: Record<string, string> }) {
     const body = Object.fromEntries(Object.entries(v).filter(([, x]) => x.trim() !== ""));
     if (!Object.keys(body).length) return;
     const res = await fetch("/api/secrets", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    setMsg(res.ok ? "Saved" : "Save failed"); setV({}); r.refresh(); setTimeout(() => setMsg(null), 2000);
+    const j = await res.json().catch(() => ({ errors: ["Save failed"] }));
+    const ok = (j.saved ?? []).length ? `Saved: ${j.saved.join(", ")}. ` : "";
+    setMsg(ok + (j.errors ?? []).join(" · ")); setV({}); r.refresh();
   }
   return (
     <div className="stack">
@@ -26,7 +28,7 @@ export default function ApiKeys({ state }: { state: Record<string, string> }) {
             <input className="input mono" type={k === "email_to" ? "email" : "password"} autoComplete="off" placeholder={state[k] ? "leave empty to keep" : hint} value={v[k] ?? ""} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></div>
         ))}
       </div>
-      <div className="row"><button className="btn primary" onClick={save}>Save keys</button>{msg && <span className="chip gold">{msg}</span>}</div>
+      <div className="row"><button className="btn primary" onClick={save}>Save keys</button>{msg && <span className={`note ${msg.includes("rejected") || msg.includes("failed") ? "bad" : ""}`}>{msg}</span>}</div>
     </div>
   );
 }
