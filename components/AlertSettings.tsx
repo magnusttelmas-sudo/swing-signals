@@ -5,7 +5,7 @@ const KINDS: [string, string][] = [["signal", "Buy / sell signals"], ["level", "
 
 function b64ToU8(s: string) { const p = "=".repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, (c) => c.charCodeAt(0)); }
 
-export default function AlertSettings({ initial, vapid, emailConfigured }: { initial: any; vapid: string; emailConfigured: boolean }) {
+export default function AlertSettings({ initial, vapid, emailConfigured, telegram }: { initial: any; vapid: string; emailConfigured: boolean; telegram: boolean }) {
   const [s, setS] = useState(initial);
   const [saved, setSaved] = useState<string | null>(null);
   const [push, setPush] = useState<"unsupported" | "off" | "on" | "denied">("off");
@@ -29,6 +29,7 @@ export default function AlertSettings({ initial, vapid, emailConfigured }: { ini
     if (sub) { await fetch("/api/push/subscribe", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }); await sub.unsubscribe(); }
     setPush("off");
   }
+  async function connectTelegram() { const r = await fetch("/api/telegram", { method: "POST" }); const j = await r.json(); setSaved(j.message); if (j.ok) setTimeout(() => location.reload(), 1200); }
   async function test() { const r = await fetch("/api/push/test", { method: "POST" }); const j = await r.json(); setSaved(j.delivered ? "Test sent" : `Not sent: ${j.reason ?? "check config"}`); }
   const set = (path: string[], v: any) => { const n = structuredClone(s); let o = n; for (const k of path.slice(0, -1)) o = o[k]; o[path[path.length - 1]] = v; save(n); };
   return (
@@ -45,6 +46,18 @@ export default function AlertSettings({ initial, vapid, emailConfigured }: { ini
           <b>Channels</b>
           <label className="check"><input type="checkbox" checked={s.push} onChange={(e) => set(["push"], e.target.checked)} />Browser push</label>
           <label className="check"><input type="checkbox" checked={s.email} onChange={(e) => set(["email"], e.target.checked)} />Email {emailConfigured ? "" : <span className="muted">(server email not configured)</span>}</label>
+          <label className="check"><input type="checkbox" checked={s.telegram ?? true} onChange={(e) => set(["telegram"], e.target.checked)} />Telegram direct message {telegram ? <span className="chip up">connected</span> : null}</label>
+          {!telegram && (
+            <div className="note">
+              <b>Get alerts as a Telegram message</b>
+              <ol className="facts" style={{ margin: "6px 0" }}>
+                <li>In Telegram, open <b>@BotFather</b> → send <span className="mono">/newbot</span> → pick any name → copy the token.</li>
+                <li>Paste it in Settings → API keys → <i>Telegram bot token</i> → Save.</li>
+                <li>Open your new bot in Telegram and press <b>Start</b>, then click Connect.</li>
+              </ol>
+              <button className="btn sm primary" onClick={connectTelegram}>Connect Telegram</button>
+            </div>
+          )}
           <b style={{ marginTop: 8 }}>Alert types</b>
           {KINDS.map(([k, l]) => <label key={k} className="check"><input type="checkbox" checked={s.kinds[k]} onChange={(e) => set(["kinds", k], e.target.checked)} />{l}</label>)}
         </div>

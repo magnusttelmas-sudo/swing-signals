@@ -7,6 +7,7 @@ const FIELDS: [string, string, string][] = [
   ["email_to", "Alert email address", "optional"],
   ["resend", "Resend API key", "optional · for email alerts"],
   ["anthropic", "Anthropic API key", "optional · Claude-written analyst note"],
+  ["telegram_token", "Telegram bot token", "optional · from @BotFather, for direct messages"],
 ];
 export default function ApiKeys({ state }: { state: Record<string, string> }) {
   const r = useRouter();

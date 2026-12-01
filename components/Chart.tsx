@@ -12,7 +12,7 @@ type Trade = { id: number; strategy: string; side: string; entry_ts: number; exi
 type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; trades: Trade[]; sources: string[] };
 
 const TFS = ["5min", "15min", "1h", "4h", "1day", "1week"];
-const C = { up: "#2fbf8f", down: "#ef5a5f", gold: "#d6a84e", grid: "#161a1f", text: "#8b939e", blue: "#5b9cf0", violet: "#a58cf0" };
+const C = { up: "#0a9b6a", down: "#e0484d", gold: "#b07d2b", grid: "#f1f1f4", text: "#86868b", blue: "#2f6fec", violet: "#8b5cf6" };
 const ts = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
 
 export default function Chart({ initialTf = "1h", compact = false, height = 520 }: { initialTf?: string; compact?: boolean; height?: number }) {
@@ -47,10 +47,10 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     chart.current?.remove();
     const ch = createChart(box.current, {
       autoSize: true,
-      layout: { background: { color: "transparent" }, textColor: C.text, fontFamily: "ui-monospace, SF Mono, Menlo, monospace", fontSize: 11, attributionLogo: true, panes: { separatorColor: "#1f242b" } },
+      layout: { background: { color: "transparent" }, textColor: C.text, fontFamily: "-apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif", fontSize: 11, attributionLogo: true, panes: { separatorColor: "#e8e8ed" } },
       grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
-      rightPriceScale: { borderColor: "#1f242b" },
-      timeScale: { borderColor: "#1f242b", timeVisible: !["1day", "1week"].includes(tf), secondsVisible: false, rightOffset: 6 },
+      rightPriceScale: { borderColor: "#e8e8ed" },
+      timeScale: { borderColor: "#e8e8ed", timeVisible: !["1day", "1week"].includes(tf), secondsVisible: false, rightOffset: 6 },
       crosshair: { mode: 0 },
     });
     chart.current = ch;
@@ -64,17 +64,17 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     };
     if (ov.sma) { line(ind.s50, C.blue); line(ind.s200, C.violet, 0, 2); }
     if (ov.ema) line(ind.e20, C.gold);
-    if (ov.bb) { line(ind.bb.upper, "#4b5563", 0, 1, LineStyle.Dashed); line(ind.bb.lower, "#4b5563", 0, 1, LineStyle.Dashed); line(ind.bb.mid, "#374151"); }
+    if (ov.bb) { line(ind.bb.upper, "#c7c7cc", 0, 1, LineStyle.Dashed); line(ind.bb.lower, "#c7c7cc", 0, 1, LineStyle.Dashed); line(ind.bb.mid, "#d1d1d6"); }
     let pane = 1;
     if (ov.rsi) {
       const r = line(ind.r, C.gold, pane);
-      r.createPriceLine({ price: 70, color: "#3a4049", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
-      r.createPriceLine({ price: 30, color: "#3a4049", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      r.createPriceLine({ price: 70, color: "#d1d1d6", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      r.createPriceLine({ price: 30, color: "#d1d1d6", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
       pane++;
     }
     if (ov.macd) {
       const h = ch.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane);
-      h.setData(data.bars.map((b, i) => (Number.isFinite(ind.m.hist[i]) ? { time: ts(b.t), value: ind.m.hist[i], color: ind.m.hist[i] >= 0 ? "rgba(47,191,143,.5)" : "rgba(239,90,95,.5)" } : { time: ts(b.t) })));
+      h.setData(data.bars.map((b, i) => (Number.isFinite(ind.m.hist[i]) ? { time: ts(b.t), value: ind.m.hist[i], color: ind.m.hist[i] >= 0 ? "rgba(10,155,106,.5)" : "rgba(224,72,77,.5)" } : { time: ts(b.t) })));
       line(ind.m.line, C.blue, pane); line(ind.m.signal, C.gold, pane);
       pane++;
     }
@@ -82,7 +82,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     for (let k = 1; k < panes.length; k++) panes[k].setHeight(compact ? 60 : 110);
     if (ov.levels) {
       for (const l of [...data.levels.supports, ...data.levels.resistances])
-        cs.createPriceLine({ price: l.price, color: l.type === "support" ? "rgba(47,191,143,.55)" : "rgba(239,90,95,.55)", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: !compact, title: compact ? "" : `${l.type === "support" ? "S" : "R"}×${l.touches}` });
+        cs.createPriceLine({ price: l.price, color: l.type === "support" ? "rgba(10,155,106,.55)" : "rgba(224,72,77,.55)", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: !compact, title: compact ? "" : `${l.type === "support" ? "S" : "R"}×${l.touches}` });
     }
     const first = data.bars[0]?.t ?? 0;
     const mk: SeriesMarker<Time>[] = [];

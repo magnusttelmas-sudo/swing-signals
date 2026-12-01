@@ -11,10 +11,11 @@ export default async function Alerts() {
   const [alerts, settings] = await Promise.all([recentAlerts(200), getAlertSettings()]);
   const emailOk = !!(await secret("email_to", "ALERT_EMAIL_TO")) && (!!(await secret("resend", "RESEND_API_KEY")) || !!env.smtpUrl());
   const vapid = (await vapidKeys()).publicKey;
+  const telegram = !!(await secret("telegram_chat", "TELEGRAM_CHAT_ID"));
   return (
     <div className="stack">
       <div className="page-h"><h1>Alerts centre</h1><p>Everything is logged; only alerts passing your filters are pushed or emailed</p></div>
-      <div className="panel"><div className="panel-h"><h2>Notification settings</h2></div><div className="panel-b"><AlertSettings initial={settings} vapid={vapid} emailConfigured={emailOk} /></div></div>
+      <div className="panel"><div className="panel-h"><h2>Notification settings</h2></div><div className="panel-b"><AlertSettings initial={settings} vapid={vapid} emailConfigured={emailOk} telegram={telegram} /></div></div>
       <div className="panel">
         <div className="panel-h"><h2>History</h2><MarkRead /></div>
         <div className="panel-b tight scroll" style={{ maxHeight: 700 }}>

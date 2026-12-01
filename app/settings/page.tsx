@@ -14,9 +14,9 @@ export default async function Settings() {
     dataStatus(), q<any>(`SELECT * FROM job_log ORDER BY id DESC LIMIT 25`), q<any>(`SELECT id, status, started_at, finished_at, summary->'patterns' p FROM research_runs ORDER BY id DESC LIMIT 5`),
     getRiskSettings(), getCosts(), q<any>(`SELECT series_id, count(*)::int n, max(date) last, min(source) source FROM macro_series GROUP BY series_id ORDER BY 1`), q<any>(`SELECT count(*)::int n, max(ts) last FROM events`),
   ]);
-  const s = { twelvedata: await secret("twelvedata", "TWELVEDATA_API_KEY"), fred: await secret("fred", "FRED_API_KEY"), anthropic: await secret("anthropic", "ANTHROPIC_API_KEY"), resend: await secret("resend", "RESEND_API_KEY"), email_to: await secret("email_to", "ALERT_EMAIL_TO") };
+  const s = { twelvedata: await secret("twelvedata", "TWELVEDATA_API_KEY"), fred: await secret("fred", "FRED_API_KEY"), anthropic: await secret("anthropic", "ANTHROPIC_API_KEY"), resend: await secret("resend", "RESEND_API_KEY"), email_to: await secret("email_to", "ALERT_EMAIL_TO"), telegram_token: await secret("telegram_token", "TELEGRAM_BOT_TOKEN") };
   const mask = (v: string) => (v ? `set · …${v.slice(-4)}` : "");
-  const keyState = { twelvedata: mask(s.twelvedata), fred: mask(s.fred), anthropic: mask(s.anthropic), resend: mask(s.resend), email_to: s.email_to ? `set · ${s.email_to.replace(/^(.).*(@.*)$/, "$1…$2")}` : "" };
+  const keyState = { twelvedata: mask(s.twelvedata), fred: mask(s.fred), anthropic: mask(s.anthropic), resend: mask(s.resend), telegram_token: mask(s.telegram_token), email_to: s.email_to ? `set · ${s.email_to.replace(/^(.).*(@.*)$/, "$1…$2")}` : "" };
   const keys: [string, boolean, string][] = [
     ["Twelve Data key", !!s.twelvedata, "prices (required)"], ["FRED key", !!s.fred, "macro & calendar"],
     ["Email (Resend or SMTP + recipient)", !!s.email_to && (!!s.resend || !!env.smtpUrl()), "email alerts"], ["Anthropic key", !!s.anthropic, "optional LLM narrative"],

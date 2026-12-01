@@ -4,7 +4,7 @@ import { DEFAULT_RISK, type RiskSettings } from "../signals/risk";
 
 export type AlertKind = "signal" | "level" | "breakout" | "invalidation" | "volatility" | "event" | "outcome" | "system";
 export interface AlertSettings {
-  push: boolean; email: boolean;
+  push: boolean; email: boolean; telegram: boolean;
   kinds: Record<AlertKind, boolean>;
   horizons: { intraday: boolean; short: boolean; swing: boolean };
   minTier: "A" | "B" | "C";
@@ -15,7 +15,7 @@ export interface AlertSettings {
   quietHoursUtc: [number, number] | null;
 }
 export const DEFAULT_ALERTS: AlertSettings = {
-  push: true, email: false,
+  push: true, email: false, telegram: true,
   kinds: { signal: true, level: true, breakout: true, invalidation: true, volatility: true, event: true, outcome: true, system: true },
   horizons: { intraday: false, short: true, swing: true },
   minTier: "B", maxPerDay: 12, levelCooldownHours: 12, volSpikeMultiple: 3, eventLeadHours: 2, quietHoursUtc: null,

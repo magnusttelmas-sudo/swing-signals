@@ -48,4 +48,16 @@ export async function sendEmail(m: Msg): Promise<{ ok: boolean; error?: string }
   }
 }
 
+/** Direct message via the user's own Telegram bot (token + chat id stored in Settings). */
+export async function sendTelegram(m: Msg): Promise<{ ok: boolean; error?: string }> {
+  const token = await secret("telegram_token", "TELEGRAM_BOT_TOKEN"), chat = await secret("telegram_chat", "TELEGRAM_CHAT_ID");
+  if (!token || !chat) return { ok: false, error: "Telegram not connected" };
+  const link = m.url && env.appUrl() ? `\n${env.appUrl().replace(/\/$/, "")}${m.url}` : "";
+  const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chat, text: `${m.title}\n\n${m.body}${link}`, disable_web_page_preview: true }),
+  }).catch(() => null);
+  return r?.ok ? { ok: true } : { ok: false, error: `Telegram ${r?.status ?? "unreachable"}` };
+}
+
 const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);

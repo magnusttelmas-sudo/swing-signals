@@ -26,7 +26,7 @@ async function cached(name: string, load: () => Promise<string | null>) {
   return v;
 }
 /** Read an optional secret: env var first, then database. */
-export async function secret(name: "twelvedata" | "fred" | "anthropic" | "resend" | "email_to", envName: string): Promise<string> {
+export async function secret(name: "twelvedata" | "fred" | "anthropic" | "resend" | "email_to" | "telegram_token" | "telegram_chat", envName: string): Promise<string> {
   const e = process.env[envName];
   if (e) return e;
   try { return (await cached(name, () => dbGet(name))) ?? ""; } catch { return ""; }

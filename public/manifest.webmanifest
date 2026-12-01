@@ -1,1 +1,1 @@
-{ "name": "Aurum — Gold Research Terminal", "short_name": "Aurum", "start_url": "/", "display": "standalone", "background_color": "#08090b", "theme_color": "#08090b", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }
+{ "name": "Aurum — Gold Research Terminal", "short_name": "Aurum", "start_url": "/", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }

@@ -2,7 +2,7 @@
 // per-kind & per-horizon switches, minimum signal tier, quiet hours, a daily cap, and dedupe keys.
 import { q, q1 } from "../db";
 import { getAlertSettings, type AlertKind } from "./settings";
-import { sendEmail, sendPush } from "./channels";
+import { sendEmail, sendPush, sendTelegram } from "./channels";
 
 export interface AlertInput {
   kind: AlertKind; severity: "high" | "medium" | "low";
@@ -41,6 +41,7 @@ export async function raiseAlert(a: AlertInput, opts: { forceDeliver?: boolean }
   const delivered: Record<string, unknown> = {};
   if (s.push || opts.forceDeliver) delivered.push = await sendPush(msg);
   if (s.email || opts.forceDeliver) delivered.email = await sendEmail(msg);
+  if (s.telegram || opts.forceDeliver) delivered.telegram = await sendTelegram(msg);
   await q(`UPDATE alerts SET delivered=$2 WHERE id=$1`, [row.id, JSON.stringify(delivered)]);
   return { created: true, delivered: true, detail: delivered };
 }

@@ -31,8 +31,8 @@ export default function Backtester({ costs }: { costs: { spread: number; slippag
   }
   useEffect(() => {
     if (!eq.current || !res?.equity?.length) return;
-    const ch = createChart(eq.current, { autoSize: true, layout: { background: { color: "transparent" }, textColor: "#8b939e", attributionLogo: true }, grid: { vertLines: { color: "#161a1f" }, horzLines: { color: "#161a1f" } }, rightPriceScale: { borderColor: "#1f242b" }, timeScale: { borderColor: "#1f242b" } });
-    const l = ch.addSeries(LineSeries, { color: "#d6a84e", lineWidth: 2, priceLineVisible: false });
+    const ch = createChart(eq.current, { autoSize: true, layout: { background: { color: "transparent" }, textColor: "#86868b", attributionLogo: true }, grid: { vertLines: { color: "#f1f1f4" }, horzLines: { color: "#f1f1f4" } }, rightPriceScale: { borderColor: "#e8e8ed" }, timeScale: { borderColor: "#e8e8ed" } });
+    const l = ch.addSeries(LineSeries, { color: "#b07d2b", lineWidth: 2, priceLineVisible: false });
     const seen = new Set<number>();
     l.setData(res.equity.map((e: any) => ({ time: Math.floor(e.t / 1000) as UTCTimestamp, value: e.v })).filter((d: any) => !seen.has(d.time) && seen.add(d.time)));
     ch.timeScale().fitContent();
