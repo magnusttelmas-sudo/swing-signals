@@ -8,12 +8,15 @@ import { sma, ema, bollinger, rsi, macd } from "@/lib/quant/indicators";
 
 type Bar = { t: number; o: number; h: number; l: number; c: number; src?: string };
 type Lvl = { price: number; type: string; touches: number };
-type Trade = { id: number; strategy: string; side: string; entry_ts: number; exit_ts: number; entry: number; exit: number; stop: number; target: number; r: number; outcome: string; kind: "backtest" | "live"; tier?: string; status?: string; src_tf?: string };
+type Trade = { id: number; strategy: string; side: string; entry_ts: number; exit_ts: number; entry: number; exit: number; stop: number; target: number; r: number; outcome: string; kind: "backtest" | "live"; tier?: string; status?: string; src_tf?: string; horizon?: string; entry_low?: number; entry_high?: number; hold_until?: number; why?: string };
 type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; trades: Trade[]; checks?: number[]; sources: string[] };
 
-const TFS = ["5min", "15min", "1h", "4h", "1day", "1week"];
+const TFS = ["1min", "5min", "15min", "1h", "4h", "1day", "1week"];
 const C = { up: "#0a9b6a", down: "#e0484d", gold: "#b07d2b", grid: "#f1f1f4", text: "#86868b", blue: "#2f6fec", violet: "#8b5cf6" };
 const ts = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
+const HOLD: Record<string, string> = { intraday: "Intraday trade — usually minutes to hours", short: "Short-term trade — usually 1–3 days", swing: "Swing trade — usually 1–4 weeks" };
+const TF_MS: Record<string, number> = { "1min": 6e4, "5min": 3e5, "15min": 9e5, "1h": 36e5, "4h": 144e5, "1day": 864e5 };
+const when = (ms?: number) => (ms && Number.isFinite(ms) ? new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 const tfl = (x?: string) => (x ?? "").replace("min", "m").replace("1day", "1D").replace("1week", "1W");
 
 export default function Chart({ initialTf = "1h", compact = false, height = 520 }: { initialTf?: string; compact?: boolean; height?: number }) {
@@ -26,6 +29,29 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
   const [err, setErr] = useState<string | null>(null);
   const [ov, setOv] = useState({ sma: true, bb: false, ema: false, levels: true, trades: false, live: true, wait: true, rsi: !compact, macd: false });
   const [sel, setSel] = useState<Trade | null>(null);
+  const [live, setLive] = useState<{ price: number; src: string; stale?: boolean } | null>(null);
+  const lastBar = useRef<{ t: number; o: number; h: number; l: number; c: number } | null>(null);
+
+  // live candles: poll a spot quote every 5s and grow the current candle (or start the next one)
+  useEffect(() => {
+    let dead = false;
+    const tick = async () => {
+      if (document.hidden) return;
+      const j = await fetch("/api/live", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+      if (dead || !j?.price) return;
+      setLive(j);
+      const cs = candles.current, b = lastBar.current, ms = TF_MS[tf];
+      if (!cs || !b || j.stale) return;
+      const now = Date.now();
+      if (ms && now >= b.t + ms) lastBar.current = { t: Math.floor(now / ms) * ms, o: b.c, h: Math.max(b.c, j.price), l: Math.min(b.c, j.price), c: j.price };
+      else lastBar.current = { ...b, h: Math.max(b.h, j.price), l: Math.min(b.l, j.price), c: j.price };
+      const n = lastBar.current;
+      cs.update({ time: ts(n.t), open: n.o, high: n.h, low: n.l, close: n.c });
+    };
+    const id = setInterval(tick, 5000);
+    tick();
+    return () => { dead = true; clearInterval(id); };
+  }, [tf]);
 
   useEffect(() => {
     let dead = false;
@@ -58,6 +84,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     const cs = ch.addSeries(CandlestickSeries, { upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down, priceLineColor: C.gold });
     candles.current = cs;
     cs.setData(data.bars.map((b) => ({ time: ts(b.t), open: b.o, high: b.h, low: b.l, close: b.c })));
+    lastBar.current = data.bars.length ? { ...data.bars[data.bars.length - 1] } : null;
     const line = (vals: Float64Array, color: string, pane = 0, width: 1 | 2 = 1, style: LineStyle = LineStyle.Solid) => {
       const s = ch.addSeries(LineSeries, { color, lineWidth: width, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, pane);
       s.setData(data.bars.map((b, i) => (Number.isFinite(vals[i]) ? { time: ts(b.t), value: vals[i] } : { time: ts(b.t) })));
@@ -137,6 +164,13 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       const wb = [...done].sort((a, b) => a - b).slice(-40);
       wb.forEach((b, i) => mk.push({ time: ts(b), position: "inBar", shape: "circle", size: 0.4, color: "#b4b4bb", text: i === wb.length - 1 && !compact ? "WAIT" : "" }));
     }
+    if (ov.live) for (const t of data.trades) {
+      if (t.kind !== "live" || !["open", "pending"].includes(t.status ?? "")) continue;
+      const side = t.side === "long" ? "BUY" : "SHORT";
+      cs.createPriceLine({ price: t.target, color: C.up, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: `CLOSE #${t.id} here (profit)` });
+      cs.createPriceLine({ price: t.stop, color: C.down, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: `CLOSE #${t.id} here (stop)` });
+      cs.createPriceLine({ price: t.entry, color: C.gold, lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: !compact, title: `${side} #${t.id} entry` });
+    }
     ch.subscribeClick((p) => { const hit = p.time != null ? tapTargets.get((p.time as number) * 1000) : undefined; if (hit) setSel(hit); });
     mk.sort((a, b) => (a.time as number) - (b.time as number));
     createSeriesMarkers(cs, mk);
@@ -179,26 +213,34 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       {err && <div className="note bad">Could not load {tf} bars: {err}</div>}
       {data && !data.bars.length && <div className="note">No {tf} data stored yet. Run the backfill (see Settings → Data).</div>}
       <div ref={box} className="chart-box" style={{ height }} />
-      {sel?.kind === "live" && (
-        <div className="panel"><div className="panel-b">
-          <div className="row between">
-            <b className={sel.side === "long" ? "up" : "down"}>{sel.side === "long" ? "BUY" : "SHORT"} #{sel.id} · {tfl(sel.src_tf)} · tier {sel.tier}</b>
-            <button className="btn" onClick={() => setSel(null)}>✕</button>
-          </div>
-          <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
-            {sel.strategy} · opened {new Date(sel.entry_ts).toISOString().slice(5, 16).replace("T", " ")} UTC · status <b>{["won", "lost", "expired", "reversed"].includes(sel.status ?? "") ? `closed (${sel.status})` : sel.status}</b>
-          </div>
-          <div className="row" style={{ gap: 14, marginTop: 6, fontSize: 13 }}>
-            <span>Entry <b>{sel.entry.toFixed(2)}</b></span><span className="down">SL <b>{sel.stop.toFixed(2)}</b></span><span className="up">TP <b>{sel.target.toFixed(2)}</b></span>
-            {Number.isFinite(sel.exit) && <span>Closed at <b>{sel.exit.toFixed(2)}</b> ({sel.r > 0 ? "+" : ""}{sel.r.toFixed(2)}R)</span>}
-          </div>
-          {sel.tier === "C" && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Tier C: didn't pass the statistical test — informational only.</div>}
-          <a href={`/signals#s${sel.id}`} style={{ fontSize: 13 }}>Full explanation →</a>
-        </div></div>
-      )}
+      {sel?.kind === "live" && (() => {
+        const long = sel.side === "long", running = ["open", "pending"].includes(sel.status ?? "");
+        const closed = ["won", "lost", "expired", "reversed"].includes(sel.status ?? "");
+        return (
+          <div className="panel"><div className="panel-b stack" style={{ gap: 8 }}>
+            <div className="row between">
+              <b className={long ? "up" : "down"} style={{ fontSize: 16 }}>{long ? "BUY" : "SHORT"} #{sel.id} · {tfl(sel.src_tf)} chart · tier {sel.tier}</b>
+              <button className="btn" onClick={() => setSel(null)}>✕</button>
+            </div>
+            <div className="muted" style={{ fontSize: 13 }}>{HOLD[sel.horizon ?? ""] ?? ""}{sel.why ? ` · ${sel.why}` : ""}</div>
+            <div style={{ fontSize: 14, lineHeight: 1.6 }}>
+              <div>1. <b>{long ? "Buy" : "Short"}</b> between <b>{sel.entry_low?.toFixed(2)}–{sel.entry_high?.toFixed(2)}</b></div>
+              <div>2. <b className="up">Close #{sel.id} in profit</b> at <b>{sel.target.toFixed(2)}</b></div>
+              <div>3. <b className="down">Close #{sel.id} at a loss</b> if price {long ? "falls" : "rises"} to <b>{sel.stop.toFixed(2)}</b></div>
+              <div>4. If neither happens, <b>close #{sel.id} by {when(sel.hold_until)}</b></div>
+            </div>
+            <div style={{ fontSize: 13 }}>
+              Status: <b>{running ? (sel.status === "pending" ? "waiting for entry" : "open — holding") : closed ? `closed at ${Number.isFinite(sel.exit) ? sel.exit.toFixed(2) : "—"} (${sel.r > 0 ? "+" : ""}${Number.isFinite(sel.r) ? sel.r.toFixed(2) : "—"}R)` : sel.status}</b>
+              {running && " · Telegram will send “CLOSE #" + sel.id + "” when it's time to exit"}
+            </div>
+            {sel.tier === "C" && <div className="muted" style={{ fontSize: 12 }}>Tier C: didn't pass the statistical test, so treat it as information, not a recommendation.</div>}
+            <a href={`/signals#s${sel.id}`} style={{ fontSize: 13 }}>Full explanation →</a>
+          </div></div>
+        );
+      })()}
       {!compact && data && (
         <div className="row muted" style={{ fontSize: 11 }}>
-          <span>Source: {data.sources.join(", ") || "—"}</span>
+          <span>Source: {data.sources.join(", ") || "—"}{live && ` · live: ${live.src}${live.stale ? " (live feed down)" : ""}`}</span>
           {synthetic && <span className="chip warn">includes ratio-adjusted COMEX futures history</span>}
           <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · Tap a marker for details · ▲ BUY #n / ▼ SHORT #n = open trade n (timeframe shown) · ■ CLOSE #n = exit that trade · grey dot = bot checked, WAIT · squares = exits</span>
         </div>

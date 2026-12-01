@@ -15,6 +15,7 @@ import { refreshAssessment } from "./assessment";
 import { TF_MINUTES, horizonOf, type TF } from "../config";
 import type { Features } from "../quant/features";
 const RANK: Record<string, number> = { A: 3, B: 2, C: 1 };
+const HOLD_TXT: Record<string, string> = { intraday: "Intraday trade: hold minutes to hours", short: "Short-term trade: hold ~1–3 days", swing: "Swing trade: hold ~1–4 weeks" };
 
 const SIGNAL_TFS: TF[] = ["15min", "1h", "4h", "1day"];
 const fx = (x: number, d = 2) => (Number.isFinite(x) ? x.toFixed(d) : "n/a");
@@ -163,11 +164,15 @@ export async function tick(log: (s: string) => void = () => {}) {
         title: `${act} #${ins.id} · XAU/USD · ${sg.timeframe} · tier ${sg.tier}`,
         body: [
           ...(sg.tier === "C" ? ["⚠️ Tier C — not statistically supported (informational)"] : []),
-          `Price ${fx(sg.price)} | Entry ${fx(sg.entryLow)}–${fx(sg.entryHigh)}`,
-          `SL ${fx(sg.stop)} | TP ${fx(sg.target)} | R:R 1:${fx(sg.rr, 1)}`,
+          `${HOLD_TXT[sg.horizon] ?? ""} (${sg.timeframe} chart)`,
+          `1. ${act} between ${fx(sg.entryLow)}–${fx(sg.entryHigh)} (now ${fx(sg.price)})`,
+          `2. CLOSE #${ins.id} in profit at ${fx(sg.target)}`,
+          `3. CLOSE #${ins.id} at a loss if price ${sg.side === "long" ? "falls" : "rises"} to ${fx(sg.stop)}`,
+          `4. Otherwise CLOSE #${ins.id} by ${new Date(sg.maxHoldUntil).toUTCString().slice(0, 22)} UTC`,
+          `R:R 1:${fx(sg.rr, 1)}`,
           `OOS win ${fx(sg.stats.winRate * 100, 0)}% (n=${sg.stats.n}, need ${fx(sg.stats.breakeven * 100, 0)}%) | exp ${fx(sg.stats.expectancyR)}R`,
           `${sg.strategy}: ${sg.explanation.why[0] ?? ""}`,
-          `You'll get "CLOSE #${ins.id}" when it's time to exit.`,
+          `You'll get "CLOSE #${ins.id}" here when it's time to exit.`,
         ].join("\n"),
         dedupeKey: `sig:${ins.id}`, url: `/signals#s${ins.id}`, payload: { signalId: ins.id },
       });
