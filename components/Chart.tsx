@@ -108,7 +108,15 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: long ? "arrowUp" : "arrowDown", color: long ? C.up : C.down, text: "" });
       if (t.kind === "backtest" && Number.isFinite(t.exit_ts)) mk.push({ time: ts(t.exit_ts), position: long ? "aboveBar" : "belowBar", shape: "square", size: 0.5, color: t.r > 0 ? C.up : C.down, text: compact ? "" : `${t.r > 0 ? "+" : ""}${t.r.toFixed(1)}R` });
     }
-    for (const g of liveGroups.values()) {
+    // merge same-direction signals within 3 candles of each other into one marker so labels never stack
+    const bi = new Map(bt.map((t, i) => [t, i]));
+    const merged: Trade[][] = [];
+    for (const g of [...liveGroups.values()].sort((a, b) => a[0].entry_ts - b[0].entry_ts)) {
+      const prev = merged[merged.length - 1];
+      const near = prev && prev[0].side === g[0].side && Math.abs((bi.get(g[0].entry_ts) ?? 0) - (bi.get(prev[prev.length - 1].entry_ts) ?? 0)) <= 3;
+      if (near) prev.push(...g); else merged.push([...g]);
+    }
+    for (const g of merged) {
       const long = g[0].side === "long", best = g.map((x) => x.tier ?? "C").sort()[0];
       mk.push({ time: ts(g[0].entry_ts), position: long ? "belowBar" : "aboveBar", shape: "circle", color: C.gold, text: compact ? "" : `${long ? "BUY" : "SELL"} ${best}${g.length > 1 ? ` ×${g.length}` : ""}` });
     }
@@ -121,9 +129,9 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     }
     mk.sort((a, b) => (a.time as number) - (b.time as number));
     createSeriesMarkers(cs, mk);
-    // smart zoom: open on the most recent candles, readable without manual zooming
-    const nb = data.bars.length, show = compact ? 60 : 120;
-    ch.timeScale().setVisibleLogicalRange({ from: Math.max(0, nb - show), to: nb + 4 });
+    // smart zoom: fixed candle width, so any screen opens on the latest candles at a readable size
+    ch.timeScale().applyOptions({ barSpacing: compact ? 7 : 10 });
+    ch.timeScale().scrollToRealTime();
     return () => { ch.remove(); chart.current = null; };
   }, [data, ind, ov, compact, tf]);
 
