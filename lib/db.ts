@@ -2,7 +2,7 @@ import pg from "pg";
 import { SCHEMA_SQL } from "./schema";
 import { env } from "./config";
 
-const g = globalThis as unknown as { __aurumPool?: pg.Pool; __aurumSwapped?: boolean };
+const g = globalThis as unknown as { __aurumPool?: pg.Pool };
 
 export function pool(): pg.Pool {
   if (!g.__aurumPool) {
@@ -12,6 +12,8 @@ export function pool(): pg.Pool {
     const u = new URL(raw);
     const noSsl = u.searchParams.get("sslmode") === "disable";
     for (const k of [...u.searchParams.keys()]) if (k === "sslmode" || k.startsWith("supa")) u.searchParams.delete(k);
+    // optional non-secret override of the pooler host (e.g. Supabase's aws-0 vs aws-1 cluster)
+    if (process.env.DATABASE_HOST) u.hostname = process.env.DATABASE_HOST;
     // Supabase session pooler (5432) pins a server connection per client; sleeping serverless instances
     // then exhaust the pool and requests hang. Transaction mode (6543) only borrows one per query.
     if (u.hostname.endsWith("pooler.supabase.com") && u.port === "5432") u.port = "6543";
@@ -28,26 +30,8 @@ export function pool(): pg.Pool {
 }
 
 export async function q<T = any>(sql: string, params: unknown[] = []): Promise<T[]> {
-  try {
-    const r = await pool().query(sql, params as any[]);
-    return r.rows as T[];
-  } catch (e: any) {
-    // Supabase runs two pooler clusters per region (aws-0 / aws-1). If the URL points at the wrong one,
-    // the pooler answers "Tenant or user not found": switch cluster once and retry.
-    if (/tenant.{0,4}user.*not found/i.test(String(e?.message)) && !g.__aurumSwapped) {
-      g.__aurumSwapped = true;
-      const cur = env.databaseUrl() || process.env.POSTGRES_URL || "";
-      const alt = cur.replace(/aws-([01])-/, (_m, d) => `aws-${d === "0" ? "1" : "0"}-`);
-      if (alt !== cur) {
-        process.env.DATABASE_URL = alt;
-        await g.__aurumPool?.end().catch(() => {});
-        g.__aurumPool = undefined;
-        const r = await pool().query(sql, params as any[]);
-        return r.rows as T[];
-      }
-    }
-    throw e;
-  }
+  const r = await pool().query(sql, params as any[]);
+  return r.rows as T[];
 }
 
 export async function q1<T = any>(sql: string, params: unknown[] = []): Promise<T | null> {
