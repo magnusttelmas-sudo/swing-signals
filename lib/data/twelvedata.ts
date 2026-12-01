@@ -27,7 +27,7 @@ export interface TdOptions {
   endDate?: string;
 }
 
-export async function tdTimeSeries(interval: TF, opts: TdOptions = {}): Promise<Bar[]> {
+export async function tdTimeSeries(interval: TF, opts: TdOptions = {}, retried = false): Promise<Bar[]> {
   const key = env.twelveDataKey();
   if (!key) throw new DataUnavailableError("TWELVEDATA_API_KEY not set");
   await throttle();
@@ -46,6 +46,11 @@ export async function tdTimeSeries(interval: TF, opts: TdOptions = {}): Promise<
   if (j.status === "error" || !Array.isArray(j.values)) {
     // code 400 "No data is available on the specified dates" is not fatal
     if (/no data/i.test(j.message ?? "")) return [];
+    // per-minute credit limit (e.g. another instance used credits): wait for the window to reset, retry once
+    if (!retried && (j.code === 429 || /credits|rate limit|too many/i.test(j.message ?? ""))) {
+      await new Promise((r) => setTimeout(r, 62_000));
+      return tdTimeSeries(interval, opts, true);
+    }
     throw new DataUnavailableError(`Twelve Data ${interval}: ${j.message ?? res.status}`);
   }
   return (j.values as any[])

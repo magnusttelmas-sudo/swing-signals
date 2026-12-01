@@ -167,4 +167,14 @@ CREATE TABLE IF NOT EXISTS job_log (
   ok          BOOLEAN,
   message     TEXT
 );
+-- Lock tables against Supabase's auto-generated REST API (anon/authenticated keys).
+-- The app connects as the table owner, which bypasses RLS, so nothing else changes.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['bars','macro_series','events','research_runs','patterns','strategy_versions','wf_trades',
+    'signals','assessments','alerts','analytics','settings','push_subscriptions','job_log'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+  END LOOP;
+END $$;
 `;

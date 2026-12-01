@@ -2,6 +2,7 @@ import { q } from "@/lib/db";
 import { dataStatus } from "@/lib/data/store";
 import { getRiskSettings, getCosts } from "@/lib/notify/settings";
 import RiskCosts from "@/components/RiskCosts";
+import SetupRunner from "@/components/SetupRunner";
 import { utc, ago } from "@/lib/format";
 import { env } from "@/lib/config";
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ export default async function Settings() {
   return (
     <div className="stack">
       <div className="page-h"><h1>Settings &amp; data</h1><p>Secrets are read server-side only and never sent to the browser</p></div>
+      <div className="panel"><div className="panel-h"><h2>Data setup</h2><span className="muted">loads history and runs every test</span></div><div className="panel-b"><SetupRunner /></div></div>
       <div className="panel"><div className="panel-h"><h2>Risk &amp; costs</h2></div><div className="panel-b"><RiskCosts risk={risk} costs={costs} /></div></div>
       <div className="grid g2">
         <div className="panel"><div className="panel-h"><h2>Market data status</h2></div>

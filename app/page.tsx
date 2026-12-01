@@ -142,7 +142,7 @@ function Onboarding() {
         <p style={{ margin: 0 }}>No market data has been loaded yet. Nothing on this terminal is ever simulated or estimated — it fills up once the data jobs have run:</p>
         <ol className="facts">
           <li>Set <span className="mono">TWELVEDATA_API_KEY</span> and <span className="mono">FRED_API_KEY</span> (both free).</li>
-          <li>Run the <b>Research</b> GitHub Action once (it back-fills ~20 years of daily and 5 years of hourly gold data, then runs every test).</li>
+          <li>Open <b>Settings → Data setup</b> and press <i>Load history &amp; run research</i> (~10 minutes: ~20 years daily, 5 years hourly, then every test).</li>
           <li>Point a 5-minute cron at <span className="mono">/api/cron/tick</span> for live prices, signals and alerts.</li>
         </ol>
         <Link href="/settings" className="btn primary" style={{ alignSelf: "flex-start" }}>Open data status →</Link>

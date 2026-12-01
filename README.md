@@ -98,26 +98,32 @@ Nothing is ever simulated in production. If data is missing, the UI says so.
   old→new params as the reason (Lab → Version history), plus an alert. Strategies whose live results fall
   significantly below their OOS expectation (binomial test) are flagged *deteriorating* and downgraded to tier C.
 
-## 4. Deploy (≈ 20 minutes, all free tiers)
+## 4. Deploy (≈ 15 minutes, all free tiers)
 
-1. **Database: Supabase** (free). Create a project → *Connect* → copy the **Session pooler** URI → `DATABASE_URL`.
-   *Why not Neon?* Neon's free plan scales to zero after 5 minutes idle and caps compute at 100 CU-hours/month;
-   a 5-minute tick keeps it awake 24/7 and would exhaust that mid-month. Supabase's free plan only pauses projects
-   inactive for a week, which this app never is. Any Postgres works.
-2. **Keys**: Twelve Data (free) and FRED (free). Generate push keys locally with `npm i && npm run vapid`.
-   Make up `APP_PASSWORD`, `SESSION_SECRET`, `CRON_SECRET` (long random strings, e.g. `openssl rand -hex 32`).
-3. **GitHub**: create a **private** repo and push this folder.
-4. **Vercel**: *Add New → Project →* import the repo → add every variable from `.env.example` → Deploy.
-   `vercel.json` registers the nightly research cron; Vercel sends `CRON_SECRET` automatically.
-5. **First data load**: in GitHub → *Settings → Secrets → Actions* add `DATABASE_URL`, `TWELVEDATA_API_KEY`,
-   `FRED_API_KEY` (and optionally `ANTHROPIC_API_KEY`), then *Actions → Backfill & research → Run workflow*.
-   It loads up to ~20y daily, 5y hourly, 18 months of 15-min and recent 5-/1-min bars, then runs every test (~5–10 min).
-6. **5-minute tick**: on [cron-job.org](https://cron-job.org) (free) create a job every 5 minutes →
+The code lives on the **`aurum` branch** of `swing-signals`, so the existing Swing Signals app on `main` is untouched.
+
+1. **Database (already done).** The Supabase project `aurum` (eu-west-1) exists and its tables are created, with row-level
+   security on, so Supabase's public REST keys can't touch them. In Supabase → project `aurum` → **Connect** → copy the
+   **Transaction pooler** URI (port 6543). If you don't know the database password: *Project Settings → Database → Reset
+   database password*. Put the password into the URI → that is `DATABASE_URL`.
+   *Why Supabase and not Neon?* Neon's free plan scales to zero after 5 minutes idle and caps compute at 100 CU-hours/month,
+   so a 5-minute tick would exhaust it mid-month. Supabase's free plan only pauses projects inactive for a week.
+2. **Keys**: Twelve Data (free) and FRED (free). `SESSION_SECRET`, `CRON_SECRET` and the push (VAPID) keys can be any
+   long random values; `npm run vapid` generates push keys.
+3. **Vercel**: *Add New → Project →* import `swing-signals` again as a **new project** named `aurum` → add the environment
+   variables from `.env.example` → Deploy. Then *Settings → Git → Production Branch* = `aurum` → *Deployments → Redeploy*.
+   `vercel.json` registers the nightly research cron (22:30 UTC); Vercel sends `CRON_SECRET` automatically.
+4. **Load data**: open the app → sign in → **Settings → Data setup → Load history & run research**. Keep the tab open
+   for about 10 minutes. It loads up to ~20 years of daily, 5 years of hourly, ~16 months of 15-minute, and recent 5-/1-minute
+   bars in rate-limit-safe chunks, then runs every test. It is safe to re-run.
+5. **5-minute tick**: on [cron-job.org](https://cron-job.org) (free) create a job every 5 minutes →
    URL `https://<your-app>.vercel.app/api/cron/tick` → *Advanced → Headers* → `Authorization: Bearer <CRON_SECRET>`.
-7. Open the app → sign in → **Alerts → Enable browser push**. On iPhone/iPad: Safari → Share → *Add to Home Screen*,
-   open Aurum from the home screen, then enable push (iOS only allows web push for installed web apps).
-   Email: set `RESEND_API_KEY` + `ALERT_EMAIL_TO` (Resend's free plan can send to your own address without a domain),
-   or `SMTP_URL` (e.g. a Gmail app password).
+6. **Alerts → Enable browser push**. On iPhone/iPad: Safari → Share → *Add to Home Screen*, open Aurum from the home
+   screen, then enable push (iOS only allows web push for installed web apps). Email: `RESEND_API_KEY` + `ALERT_EMAIL_TO`
+   (Resend's free plan can send to your own address without a domain), or `SMTP_URL` (e.g. a Gmail app password).
+
+*Optional:* `.github/workflows/backfill-research.yml` does the same as step 4 on GitHub's servers (and can reach Yahoo for
+DXY / pre-2011 futures history), but GitHub only lists manual workflows that exist on the default branch.
 
 ## 5. Running locally & tests
 
