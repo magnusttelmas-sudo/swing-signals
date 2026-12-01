@@ -8,8 +8,8 @@ import { sma, ema, bollinger, rsi, macd } from "@/lib/quant/indicators";
 
 type Bar = { t: number; o: number; h: number; l: number; c: number; src?: string };
 type Lvl = { price: number; type: string; touches: number };
-type Trade = { id: number; strategy: string; side: string; entry_ts: number; exit_ts: number; entry: number; exit: number; stop: number; target: number; r: number; outcome: string; kind: "backtest" | "live"; tier?: string; status?: string };
-type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; trades: Trade[]; sources: string[] };
+type Trade = { id: number; strategy: string; side: string; entry_ts: number; exit_ts: number; entry: number; exit: number; stop: number; target: number; r: number; outcome: string; kind: "backtest" | "live"; tier?: string; status?: string; src_tf?: string };
+type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; trades: Trade[]; checks?: number[]; sources: string[] };
 
 const TFS = ["5min", "15min", "1h", "4h", "1day", "1week"];
 const C = { up: "#0a9b6a", down: "#e0484d", gold: "#b07d2b", grid: "#f1f1f4", text: "#86868b", blue: "#2f6fec", violet: "#8b5cf6" };
@@ -23,7 +23,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
   const [tf, setTf] = useState(initialTf);
   const [data, setData] = useState<Payload | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [ov, setOv] = useState({ sma: true, bb: false, ema: false, levels: true, trades: false, live: true, rsi: !compact, macd: false });
+  const [ov, setOv] = useState({ sma: true, bb: false, ema: false, levels: true, trades: false, live: true, wait: true, rsi: !compact, macd: false });
   const [sel, setSel] = useState<Trade | null>(null);
 
   useEffect(() => {
@@ -86,13 +86,27 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     }
     const first = data.bars[0]?.t ?? 0;
     const mk: SeriesMarker<Time>[] = [];
+    // snap a timestamp to the chart bar that contains it (signals from other timeframes land on the right candle)
+    const bt = data.bars.map((b) => b.t);
+    const snap = (ms: number) => { let lo = 0, hi = bt.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (bt[m] <= ms) { r = m; lo = m + 1; } else hi = m - 1; } return r < 0 ? ms : bt[r]; };
+    const last = bt[bt.length - 1] ?? 0;
+    const sigBars = new Set<number>();
     for (const t of data.trades) {
-      if (t.entry_ts < first) continue;
+      if (t.entry_ts < first || (t.kind === "live" && t.entry_ts > last + 36e5 * 24 * 7)) continue;
+      if (t.kind === "live") t.entry_ts = snap(t.entry_ts);
       if (t.kind === "backtest" && !ov.trades) continue;
       if (t.kind === "live" && !ov.live) continue;
       const long = t.side === "long";
-      mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: t.kind === "live" ? "circle" : long ? "arrowUp" : "arrowDown", color: t.kind === "live" ? C.gold : long ? C.up : C.down, text: t.kind === "live" ? `${long ? "BUY" : "SELL"} ${t.tier ?? ""}` : "" });
+      mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: t.kind === "live" ? "circle" : long ? "arrowUp" : "arrowDown", color: t.kind === "live" ? C.gold : long ? C.up : C.down, text: t.kind === "live" ? `${long ? "BUY" : "SELL"} ${t.tier ?? ""}${t.src_tf && t.src_tf !== tf ? ` (${t.src_tf})` : ""}` : "" });
+      if (t.kind === "live") sigBars.add(t.entry_ts);
       if (t.kind === "backtest" && Number.isFinite(t.exit_ts)) mk.push({ time: ts(t.exit_ts), position: long ? "aboveBar" : "belowBar", shape: "square", size: 0.5, color: t.r > 0 ? C.up : C.down, text: compact ? "" : `${t.r > 0 ? "+" : ""}${t.r.toFixed(1)}R` });
+    }
+    if (ov.wait && data.checks?.length) {
+      // one grey dot per recent candle where the bot checked and had nothing to do
+      const done = new Set<number>();
+      for (const c of data.checks.slice(-400)) { const b = snap(c); if (b >= first && !sigBars.has(b)) done.add(b); }
+      const wb = [...done].sort((a, b) => a - b).slice(-40);
+      wb.forEach((b, i) => mk.push({ time: ts(b), position: "inBar", shape: "circle", size: 0.4, color: "#b4b4bb", text: i === wb.length - 1 && !compact ? "WAIT" : "" }));
     }
     mk.sort((a, b) => (a.time as number) - (b.time as number));
     createSeriesMarkers(cs, mk);
@@ -124,7 +138,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
         <div className="seg">{TFS.map((x) => <button key={x} className={tf === x ? "on" : ""} onClick={() => setTf(x)}>{x.replace("min", "m").replace("1day", "1D").replace("1week", "1W")}</button>)}</div>
         {!compact && (
           <div className="row" style={{ gap: 12 }}>
-            {([["sma", "SMA 50/200"], ["ema", "EMA 20"], ["bb", "Bollinger"], ["levels", "S/R"], ["rsi", "RSI"], ["macd", "MACD"], ["trades", "Backtest trades"], ["live", "Live signals"]] as const).map(([k, l]) => (
+            {([["sma", "SMA 50/200"], ["ema", "EMA 20"], ["bb", "Bollinger"], ["levels", "S/R"], ["rsi", "RSI"], ["macd", "MACD"], ["trades", "Backtest trades"], ["live", "Live signals"], ["wait", "Bot checks (WAIT)"]] as const).map(([k, l]) => (
               <label key={k} className="check"><input type="checkbox" checked={ov[k]} onChange={() => tog(k)} />{l}</label>
             ))}
           </div>
@@ -137,7 +151,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
         <div className="row muted" style={{ fontSize: 11 }}>
           <span>Source: {data.sources.join(", ") || "—"}</span>
           {synthetic && <span className="chip warn">includes ratio-adjusted COMEX futures history</span>}
-          <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · ● = live signals · squares = exits</span>
+          <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · ● gold = live signals (shown on every timeframe) · grey dot = bot checked, WAIT · squares = exits</span>
         </div>
       )}
       {!compact && (
