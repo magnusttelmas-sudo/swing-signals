@@ -23,7 +23,7 @@ export async function GET(req: Request) {
   const wf = await q<any>(`SELECT w.id, v.strategy, w.side, extract(epoch from w.entry_ts)*1000 entry_ts, extract(epoch from w.exit_ts)*1000 exit_ts, w.entry, w.exit, w.stop, w.target, w.r, w.outcome
     FROM wf_trades w JOIN strategy_versions v ON v.id=w.version_id WHERE v.active AND v.timeframe=$1 AND w.entry_ts >= to_timestamp($2/1000.0) ORDER BY w.entry_ts`, [tf, from]);
   const live = await q<any>(`SELECT id, strategy, side, extract(epoch from bar_ts)*1000 entry_ts, extract(epoch from closed_at)*1000 exit_ts, COALESCE(fill_price, price) entry, exit_price exit, stop, target, r_multiple r, status outcome, tier, status, timeframe src_tf
-    FROM signals WHERE bar_ts >= to_timestamp($1/1000.0) - interval '7 days' ORDER BY bar_ts`, [from]);
+    FROM signals WHERE status <> 'cancelled' AND bar_ts >= to_timestamp($1/1000.0) - interval '7 days' ORDER BY bar_ts`, [from]);
   // bot heartbeat: one entry per finished live update, so the chart can show "still checking, nothing to do"
   const checks = await q<any>(`SELECT extract(epoch from started_at)*1000 t FROM job_log WHERE job='tick' AND ok AND started_at >= to_timestamp($1/1000.0) ORDER BY started_at`, [from]);
   const num = (x: any) => (x == null ? NaN : Number(x));
