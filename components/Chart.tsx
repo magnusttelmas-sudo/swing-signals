@@ -91,15 +91,26 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     const snap = (ms: number) => { let lo = 0, hi = bt.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (bt[m] <= ms) { r = m; lo = m + 1; } else hi = m - 1; } return r < 0 ? ms : bt[r]; };
     const last = bt[bt.length - 1] ?? 0;
     const sigBars = new Set<number>();
+    const liveGroups = new Map<string, Trade[]>();
     for (const t of data.trades) {
       if (t.entry_ts < first || (t.kind === "live" && t.entry_ts > last + 36e5 * 24 * 7)) continue;
       if (t.kind === "live") t.entry_ts = snap(t.entry_ts);
       if (t.kind === "backtest" && !ov.trades) continue;
       if (t.kind === "live" && !ov.live) continue;
       const long = t.side === "long";
-      mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: t.kind === "live" ? "circle" : long ? "arrowUp" : "arrowDown", color: t.kind === "live" ? C.gold : long ? C.up : C.down, text: t.kind === "live" ? `${long ? "BUY" : "SELL"} ${t.tier ?? ""}${t.src_tf && t.src_tf !== tf ? ` (${t.src_tf})` : ""}` : "" });
-      if (t.kind === "live") sigBars.add(t.entry_ts);
+      if (t.kind === "live") {
+        // several strategies agreeing on the same candle = one marker, not a stack of labels
+        const k = `${t.entry_ts}|${t.side}`;
+        liveGroups.set(k, [...(liveGroups.get(k) ?? []), t]);
+        sigBars.add(t.entry_ts);
+        continue;
+      }
+      mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: long ? "arrowUp" : "arrowDown", color: long ? C.up : C.down, text: "" });
       if (t.kind === "backtest" && Number.isFinite(t.exit_ts)) mk.push({ time: ts(t.exit_ts), position: long ? "aboveBar" : "belowBar", shape: "square", size: 0.5, color: t.r > 0 ? C.up : C.down, text: compact ? "" : `${t.r > 0 ? "+" : ""}${t.r.toFixed(1)}R` });
+    }
+    for (const g of liveGroups.values()) {
+      const long = g[0].side === "long", best = g.map((x) => x.tier ?? "C").sort()[0];
+      mk.push({ time: ts(g[0].entry_ts), position: long ? "belowBar" : "aboveBar", shape: "circle", color: C.gold, text: compact ? "" : `${long ? "BUY" : "SELL"} ${best}${g.length > 1 ? ` ×${g.length}` : ""}` });
     }
     if (ov.wait && data.checks?.length) {
       // one grey dot per recent candle where the bot checked and had nothing to do
@@ -110,7 +121,9 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     }
     mk.sort((a, b) => (a.time as number) - (b.time as number));
     createSeriesMarkers(cs, mk);
-    ch.timeScale().scrollToRealTime();
+    // smart zoom: open on the most recent candles, readable without manual zooming
+    const nb = data.bars.length, show = compact ? 60 : 120;
+    ch.timeScale().setVisibleLogicalRange({ from: Math.max(0, nb - show), to: nb + 4 });
     return () => { ch.remove(); chart.current = null; };
   }, [data, ind, ov, compact, tf]);
 

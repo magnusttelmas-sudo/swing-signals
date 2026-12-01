@@ -129,6 +129,8 @@ export async function tick(log: (s: string) => void = () => {}) {
         sg.tier = "C";
         sg.explanation.risks.unshift("Live results for this strategy are significantly below its out-of-sample expectation — downgraded.");
       }
+      // one idea = one signal: don't repeat a strategy's call while its previous one in the same direction is still live
+      if (await q1(`SELECT 1 FROM signals WHERE strategy=$1 AND timeframe=$2 AND side=$3 AND status IN ('pending','open')`, [sg.strategy, sg.timeframe, sg.side])) continue;
       const ins = await q1<{ id: number }>(
         `INSERT INTO signals(strategy,version_id,timeframe,horizon,side,bar_ts,price,entry_low,entry_high,stop,target,rr,tier,model_confidence,stats,explanation,valid_until,max_hold_until,regime)
          VALUES($1,$2,$3,$4,$5,to_timestamp($6/1000.0),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,to_timestamp($17/1000.0),to_timestamp($18/1000.0),$19)
