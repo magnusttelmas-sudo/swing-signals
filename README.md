@@ -98,32 +98,24 @@ Nothing is ever simulated in production. If data is missing, the UI says so.
   old→new params as the reason (Lab → Version history), plus an alert. Strategies whose live results fall
   significantly below their OOS expectation (binomial test) are flagged *deteriorating* and downgraded to tier C.
 
-## 4. Deploy (≈ 15 minutes, all free tiers)
+## 4. Deploy
 
-The code lives on the **`aurum` branch** of `swing-signals`, so the existing Swing Signals app on `main` is untouched.
+Code: `aurum` branch of `swing-signals` (Swing Signals on `main` is untouched).
+Database: Supabase project `aurum` (eu-west-1). Tables are owned by a dedicated `aurum_app` login, with row-level
+security on, so Supabase's public REST keys cannot read them.
 
-1. **Database (already done).** The Supabase project `aurum` (eu-west-1) exists and its tables are created, with row-level
-   security on, so Supabase's public REST keys can't touch them. In Supabase → project `aurum` → **Connect** → copy the
-   **Transaction pooler** URI (port 6543). If you don't know the database password: *Project Settings → Database → Reset
-   database password*. Put the password into the URI → that is `DATABASE_URL`.
-   *Why Supabase and not Neon?* Neon's free plan scales to zero after 5 minutes idle and caps compute at 100 CU-hours/month,
-   so a 5-minute tick would exhaust it mid-month. Supabase's free plan only pauses projects inactive for a week.
-2. **Keys**: Twelve Data (free) and FRED (free). `SESSION_SECRET`, `CRON_SECRET` and the push (VAPID) keys can be any
-   long random values; `npm run vapid` generates push keys.
-3. **Vercel**: *Add New → Project →* import `swing-signals` again as a **new project** named `aurum` → add the environment
-   variables from `.env.example` → Deploy. Then *Settings → Git → Production Branch* = `aurum` → *Deployments → Redeploy*.
-   `vercel.json` registers the nightly research cron (22:30 UTC); Vercel sends `CRON_SECRET` automatically.
-4. **Load data**: open the app → sign in → **Settings → Data setup → Load history & run research**. Keep the tab open
-   for about 10 minutes. It loads up to ~20 years of daily, 5 years of hourly, ~16 months of 15-minute, and recent 5-/1-minute
-   bars in rate-limit-safe chunks, then runs every test. It is safe to re-run.
-5. **5-minute tick**: on [cron-job.org](https://cron-job.org) (free) create a job every 5 minutes →
-   URL `https://<your-app>.vercel.app/api/cron/tick` → *Advanced → Headers* → `Authorization: Bearer <CRON_SECRET>`.
-6. **Alerts → Enable browser push**. On iPhone/iPad: Safari → Share → *Add to Home Screen*, open Aurum from the home
-   screen, then enable push (iOS only allows web push for installed web apps). Email: `RESEND_API_KEY` + `ALERT_EMAIL_TO`
-   (Resend's free plan can send to your own address without a domain), or `SMTP_URL` (e.g. a Gmail app password).
+**Secrets live in the app's own database**, not in environment variables. The session key, cron key and
+web-push keys are generated on first use. API keys are entered in **Settings → API keys** and never shown again.
+The only environment variable Vercel needs is `DATABASE_URL`.
 
-*Optional:* `.github/workflows/backfill-research.yml` does the same as step 4 on GitHub's servers (and can reach Yahoo for
-DXY / pre-2011 futures history), but GitHub only lists manual workflows that exist on the default branch.
+1. Vercel project `aurum` → env var `DATABASE_URL` → production branch `aurum`.
+2. First visit → `/setup`: enter the one-time **setup code** and choose your password (the code then self-destructs).
+3. **Settings → API keys**: Twelve Data (required), FRED (macro), optionally email (Resend) and Anthropic.
+4. **Settings → Data setup → Load history & run research** (~10 min, keep the tab open).
+5. Live updates: `.github/workflows/aurum-tick.yml` on `main` calls `/api/cron/tick` every 5 minutes (GitHub's scheduler
+   is best-effort). Keyless calls are throttled to one per 4 minutes, so the endpoint can't be used to burn API credits.
+   The nightly research run comes from `vercel.json` (keyless calls allowed once per 20 h).
+6. **Alerts → Enable browser push** (on iPhone/iPad: Add to Home Screen first).
 
 ## 5. Running locally & tests
 

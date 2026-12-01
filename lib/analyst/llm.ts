@@ -1,10 +1,11 @@
 // Optional: a language-model narrative written ONLY from the computed facts.
 // Enabled when ANTHROPIC_API_KEY is set. The structured facts remain the source of truth in the UI.
 import { env } from "../config";
+import { secret } from "../secrets";
 import type { Assessment } from "./assess";
 
 export async function narrate(a: Assessment): Promise<string | null> {
-  const key = env.anthropicKey();
+  const key = await secret("anthropic", "ANTHROPIC_API_KEY");
   if (!key) return null;
   const facts = {
     price: a.price, bias: a.bias, score: a.score, scoreNote: a.scoreNote, trend: a.trend, volatility: a.volatility,

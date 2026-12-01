@@ -5,6 +5,8 @@ import RiskCosts from "@/components/RiskCosts";
 import SetupRunner from "@/components/SetupRunner";
 import { utc, ago } from "@/lib/format";
 import { env } from "@/lib/config";
+import { secret } from "@/lib/secrets";
+import ApiKeys from "@/components/ApiKeys";
 export const dynamic = "force-dynamic";
 
 export default async function Settings() {
@@ -12,14 +14,18 @@ export default async function Settings() {
     dataStatus(), q<any>(`SELECT * FROM job_log ORDER BY id DESC LIMIT 25`), q<any>(`SELECT id, status, started_at, finished_at, summary->'patterns' p FROM research_runs ORDER BY id DESC LIMIT 5`),
     getRiskSettings(), getCosts(), q<any>(`SELECT series_id, count(*)::int n, max(date) last, min(source) source FROM macro_series GROUP BY series_id ORDER BY 1`), q<any>(`SELECT count(*)::int n, max(ts) last FROM events`),
   ]);
+  const s = { twelvedata: await secret("twelvedata", "TWELVEDATA_API_KEY"), fred: await secret("fred", "FRED_API_KEY"), anthropic: await secret("anthropic", "ANTHROPIC_API_KEY"), resend: await secret("resend", "RESEND_API_KEY"), email_to: await secret("email_to", "ALERT_EMAIL_TO") };
+  const mask = (v: string) => (v ? `set · …${v.slice(-4)}` : "");
+  const keyState = { twelvedata: mask(s.twelvedata), fred: mask(s.fred), anthropic: mask(s.anthropic), resend: mask(s.resend), email_to: s.email_to ? `set · ${s.email_to.replace(/^(.).*(@.*)$/, "$1…$2")}` : "" };
   const keys: [string, boolean, string][] = [
-    ["TWELVEDATA_API_KEY", !!env.twelveDataKey(), "prices (required)"], ["FRED_API_KEY", !!env.fredKey(), "macro & calendar"], ["CRON_SECRET", !!env.cronSecret(), "protects cron endpoints"],
-    ["APP_PASSWORD", !!env.appPassword(), "login"], ["VAPID keys", !!env.vapidPublic() && !!env.vapidPrivate(), "browser push"], ["Email (Resend/SMTP + ALERT_EMAIL_TO)", !!env.emailTo() && (!!env.resendKey() || !!env.smtpUrl()), "email alerts"],
-    ["ANTHROPIC_API_KEY", !!env.anthropicKey(), "optional LLM narrative"],
+    ["Twelve Data key", !!s.twelvedata, "prices (required)"], ["FRED key", !!s.fred, "macro & calendar"],
+    ["Email (Resend or SMTP + recipient)", !!s.email_to && (!!s.resend || !!env.smtpUrl()), "email alerts"], ["Anthropic key", !!s.anthropic, "optional LLM narrative"],
+    ["Login password, session key, cron key, push keys", true, "managed automatically"],
   ];
   return (
     <div className="stack">
       <div className="page-h"><h1>Settings &amp; data</h1><p>Secrets are read server-side only and never sent to the browser</p></div>
+      <div className="panel"><div className="panel-h"><h2>API keys</h2><span className="muted">stored in your database, never shown again</span></div><div className="panel-b"><ApiKeys state={keyState} /></div></div>
       <div className="panel"><div className="panel-h"><h2>Data setup</h2><span className="muted">loads history and runs every test</span></div><div className="panel-b"><SetupRunner /></div></div>
       <div className="panel"><div className="panel-h"><h2>Risk &amp; costs</h2></div><div className="panel-b"><RiskCosts risk={risk} costs={costs} /></div></div>
       <div className="grid g2">

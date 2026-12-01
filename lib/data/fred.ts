@@ -1,4 +1,4 @@
-import { env } from "../config";
+import { secret } from "../secrets";
 import { DataUnavailableError, type MacroPoint } from "../types";
 
 const BASE = "https://api.stlouisfed.org/fred";
@@ -18,8 +18,8 @@ export const MACRO_SERIES: { id: string; name: string; freq: "D" | "M" | "W"; la
 ];
 
 export async function fredObservations(seriesId: string, start = "2004-01-01"): Promise<MacroPoint[]> {
-  const key = env.fredKey();
-  if (!key) throw new DataUnavailableError("FRED_API_KEY not set");
+  const key = await secret("fred", "FRED_API_KEY");
+  if (!key) throw new DataUnavailableError("FRED API key not set (Settings → API keys)");
   const p = new URLSearchParams({ series_id: seriesId, api_key: key, file_type: "json", observation_start: start });
   const res = await fetch(`${BASE}/series/observations?${p}`, { cache: "no-store" });
   const j: any = await res.json();
@@ -30,8 +30,8 @@ export async function fredObservations(seriesId: string, start = "2004-01-01"): 
 }
 
 export async function fredReleaseDates(releaseId: number): Promise<string[]> {
-  const key = env.fredKey();
-  if (!key) throw new DataUnavailableError("FRED_API_KEY not set");
+  const key = await secret("fred", "FRED_API_KEY");
+  if (!key) throw new DataUnavailableError("FRED API key not set (Settings → API keys)");
   const p = new URLSearchParams({
     release_id: String(releaseId), api_key: key, file_type: "json",
     include_release_dates_with_no_data: "true", sort_order: "asc", limit: "10000",

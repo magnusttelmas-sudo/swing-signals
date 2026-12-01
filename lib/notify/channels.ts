@@ -3,12 +3,13 @@ const webpush: typeof import("web-push") = (wp as any).default ?? wp;
 import nodemailer from "nodemailer";
 import { env } from "../config";
 import { q } from "../db";
+import { secret, vapidKeys } from "../secrets";
 
 export interface Msg { title: string; body: string; url?: string; tag?: string }
 
 export async function sendPush(m: Msg): Promise<{ sent: number; error?: string }> {
-  if (!env.vapidPublic() || !env.vapidPrivate()) return { sent: 0, error: "VAPID keys not configured" };
-  webpush.setVapidDetails(env.vapidSubject(), env.vapidPublic(), env.vapidPrivate());
+  const vk = await vapidKeys();
+  webpush.setVapidDetails(env.vapidSubject(), vk.publicKey, vk.privateKey);
   const subs = await q<{ endpoint: string; keys: any }>(`SELECT endpoint, keys FROM push_subscriptions`);
   let sent = 0;
   for (const s of subs) {
@@ -23,15 +24,16 @@ export async function sendPush(m: Msg): Promise<{ sent: number; error?: string }
 }
 
 export async function sendEmail(m: Msg): Promise<{ ok: boolean; error?: string }> {
-  const to = env.emailTo();
+  const to = await secret("email_to", "ALERT_EMAIL_TO");
+  const resend = await secret("resend", "RESEND_API_KEY");
   if (!to) return { ok: false, error: "ALERT_EMAIL_TO not set" };
   const link = m.url && env.appUrl() ? `${env.appUrl().replace(/\/$/, "")}${m.url}` : null;
   const html = `<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:520px"><h2 style="margin:0 0 8px">${esc(m.title)}</h2><pre style="white-space:pre-wrap;font:14px/1.45 ui-monospace,Menlo,monospace;background:#f6f6f4;padding:12px;border-radius:8px">${esc(m.body)}</pre>${link ? `<p><a href="${link}">Open in Aurum</a></p>` : ""}</div>`;
   try {
-    if (env.resendKey()) {
+    if (resend) {
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",
-        headers: { Authorization: `Bearer ${env.resendKey()}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${resend}`, "Content-Type": "application/json" },
         body: JSON.stringify({ from: env.emailFrom(), to: [to], subject: m.title, text: m.body + (link ? `\n\n${link}` : ""), html }),
       });
       return r.ok ? { ok: true } : { ok: false, error: `Resend ${r.status}: ${(await r.text()).slice(0, 200)}` };

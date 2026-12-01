@@ -1,4 +1,5 @@
-import { env, SYMBOL, type TF } from "../config";
+import { SYMBOL, type TF } from "../config";
+import { secret } from "../secrets";
 import { type Bar, DataUnavailableError } from "../types";
 
 const BASE = "https://api.twelvedata.com";
@@ -28,8 +29,8 @@ export interface TdOptions {
 }
 
 export async function tdTimeSeries(interval: TF, opts: TdOptions = {}, retried = false): Promise<Bar[]> {
-  const key = env.twelveDataKey();
-  if (!key) throw new DataUnavailableError("TWELVEDATA_API_KEY not set");
+  const key = await secret("twelvedata", "TWELVEDATA_API_KEY");
+  if (!key) throw new DataUnavailableError("Twelve Data API key not set (Settings → API keys)");
   await throttle();
   const p = new URLSearchParams({
     symbol: SYMBOL,

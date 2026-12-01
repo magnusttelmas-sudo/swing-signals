@@ -2,25 +2,49 @@ import pg from "pg";
 import { SCHEMA_SQL } from "./schema";
 import { env } from "./config";
 
-const g = globalThis as unknown as { __aurumPool?: pg.Pool };
+const g = globalThis as unknown as { __aurumPool?: pg.Pool; __aurumSwapped?: boolean };
 
 export function pool(): pg.Pool {
   if (!g.__aurumPool) {
-    const url = env.databaseUrl();
-    if (!url) throw new Error("DATABASE_URL is not set");
-    const local = /localhost|127\.0\.0\.1/.test(url);
+    const raw = env.databaseUrl() || process.env.POSTGRES_URL || "";
+    if (!raw) throw new Error("DATABASE_URL is not set");
+    // drop sslmode/supabase params: SSL is configured below (Supabase's pooler cert is not publicly trusted)
+    const u = new URL(raw);
+    const noSsl = u.searchParams.get("sslmode") === "disable";
+    for (const k of [...u.searchParams.keys()]) if (k === "sslmode" || k.startsWith("supa")) u.searchParams.delete(k);
+    const url = u.toString();
+    const local = /localhost|127\.0\.0\.1/.test(url) || noSsl;
     g.__aurumPool = new pg.Pool({
       connectionString: url,
-      max: 4,
-      ssl: local || /sslmode=disable/.test(url) ? undefined : { rejectUnauthorized: false },
+      max: 3,
+      idleTimeoutMillis: 10_000,
+      ssl: local ? undefined : { rejectUnauthorized: false },
     });
   }
   return g.__aurumPool;
 }
 
 export async function q<T = any>(sql: string, params: unknown[] = []): Promise<T[]> {
-  const r = await pool().query(sql, params as any[]);
-  return r.rows as T[];
+  try {
+    const r = await pool().query(sql, params as any[]);
+    return r.rows as T[];
+  } catch (e: any) {
+    // Supabase runs two pooler clusters per region (aws-0 / aws-1). If the URL points at the wrong one,
+    // the pooler answers "Tenant or user not found": switch cluster once and retry.
+    if (/tenant or user not found/i.test(String(e?.message)) && !g.__aurumSwapped) {
+      g.__aurumSwapped = true;
+      const cur = env.databaseUrl() || process.env.POSTGRES_URL || "";
+      const alt = cur.replace(/aws-([01])-/, (_m, d) => `aws-${d === "0" ? "1" : "0"}-`);
+      if (alt !== cur) {
+        process.env.DATABASE_URL = alt;
+        await g.__aurumPool?.end().catch(() => {});
+        g.__aurumPool = undefined;
+        const r = await pool().query(sql, params as any[]);
+        return r.rows as T[];
+      }
+    }
+    throw e;
+  }
 }
 
 export async function q1<T = any>(sql: string, params: unknown[] = []): Promise<T | null> {
@@ -28,7 +52,7 @@ export async function q1<T = any>(sql: string, params: unknown[] = []): Promise<
 }
 
 export async function migrate() {
-  await pool().query(SCHEMA_SQL);
+  await q(SCHEMA_SQL);
 }
 
 export async function getAnalytics<T = any>(key: string): Promise<{ value: T; updated_at: string } | null> {
