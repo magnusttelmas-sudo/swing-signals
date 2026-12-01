@@ -61,7 +61,7 @@ export async function vapidKeys(): Promise<{ publicKey: string; privateKey: stri
 // ---------- login password (env APP_PASSWORD, or a scrypt hash stored in the DB)
 export async function passwordConfigured() {
   if (process.env.APP_PASSWORD) return true;
-  try { return !!(await cached("password", () => dbGet("password"))); } catch { return false; }
+  return !!(await cached("password", () => dbGet("password")));
 }
 export async function checkPassword(pw: string) {
   if (process.env.APP_PASSWORD) {

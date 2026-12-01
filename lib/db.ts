@@ -31,7 +31,7 @@ export async function q<T = any>(sql: string, params: unknown[] = []): Promise<T
   } catch (e: any) {
     // Supabase runs two pooler clusters per region (aws-0 / aws-1). If the URL points at the wrong one,
     // the pooler answers "Tenant or user not found": switch cluster once and retry.
-    if (/tenant or user not found/i.test(String(e?.message)) && !g.__aurumSwapped) {
+    if (/tenant.{0,4}user.*not found/i.test(String(e?.message)) && !g.__aurumSwapped) {
       g.__aurumSwapped = true;
       const cur = env.databaseUrl() || process.env.POSTGRES_URL || "";
       const alt = cur.replace(/aws-([01])-/, (_m, d) => `aws-${d === "0" ? "1" : "0"}-`);
