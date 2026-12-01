@@ -14,6 +14,7 @@ import { median } from "../quant/stats";
 import { refreshAssessment } from "./assessment";
 import { TF_MINUTES, horizonOf, type TF } from "../config";
 import type { Features } from "../quant/features";
+const RANK: Record<string, number> = { A: 3, B: 2, C: 1 };
 
 const SIGNAL_TFS: TF[] = ["15min", "1h", "4h", "1day"];
 const fx = (x: number, d = 2) => (Number.isFinite(x) ? x.toFixed(d) : "n/a");
@@ -89,7 +90,7 @@ export async function tick(log: (s: string) => void = () => {}) {
   const assessment = (await q1<any>(`SELECT payload FROM assessments ORDER BY id DESC LIMIT 1`))?.payload;
   const macroBias = assessment?.components?.find((c: any) => c.name === "Macro backdrop")?.value ?? null;
   const closedRows = await q<any>(`SELECT s.strategy, s.timeframe, s.horizon, s.tier, s.regime, s.side, s.status, s.r_multiple, s.version_id,
-      (s.stats->>'winRate')::float AS expected_win, s.created_at FROM signals s WHERE status IN ('won','lost','expired')`);
+      (s.stats->>'winRate')::float AS expected_win, s.created_at FROM signals s WHERE status IN ('won','lost','expired','reversed')`);
   const deteriorating = new Set(livePerformance(closedRows).health.filter((h) => h.status === "deteriorating").map((h) => h.key));
   const settings = await getAlertSettings();
   let created = 0;
@@ -129,8 +130,24 @@ export async function tick(log: (s: string) => void = () => {}) {
         sg.tier = "C";
         sg.explanation.risks.unshift("Live results for this strategy are significantly below its out-of-sample expectation — downgraded.");
       }
-      // one idea = one signal: don't repeat a strategy's call while its previous one in the same direction is still live
-      if (await q1(`SELECT 1 FROM signals WHERE strategy=$1 AND timeframe=$2 AND side=$3 AND status IN ('pending','open')`, [sg.strategy, sg.timeframe, sg.side])) continue;
+      // one trader, one position: never BUY and SHORT at the same time
+      const cur = await q1<any>(`SELECT id, side, tier, status, fill_price, stop, strategy, timeframe FROM signals WHERE status IN ('pending','open') ORDER BY created_at LIMIT 1`);
+      if (cur) {
+        if (cur.side === sg.side) continue; // already positioned this way
+        if (RANK[sg.tier] <= RANK[cur.tier]) continue; // opposite call that isn't stronger: keep the current trade
+        // stronger opposite call: exit the current trade first, then open the new one
+        const px = f.c[f.n - 1], was = `${cur.side === "long" ? "BUY" : "SHORT"} #${cur.id} (${cur.strategy} ${cur.timeframe})`;
+        if (cur.status === "open") {
+          const r = (cur.side === "long" ? 1 : -1) * (px - cur.fill_price) / Math.abs(cur.fill_price - cur.stop);
+          await q(`UPDATE signals SET status='reversed', closed_at=now(), exit_price=$2, r_multiple=$3 WHERE id=$1`, [cur.id, px, r]);
+          await raiseAlert({ kind: "outcome", severity: "high", horizon: sg.horizon, title: `CLOSE #${cur.id} now — stronger opposite signal (${fx(r)}R)`,
+            body: `Close your ${was} at ~${fx(px)}. A tier ${sg.tier} ${sg.side === "long" ? "BUY" : "SHORT"} outranks it; that trade follows in the next message.`, dedupeKey: `rev:${cur.id}`, url: "/signals" });
+        } else {
+          await q(`UPDATE signals SET status='cancelled', closed_at=now() WHERE id=$1`, [cur.id]);
+          await raiseAlert({ kind: "outcome", severity: "high", horizon: sg.horizon, title: `CANCEL #${cur.id} — don't enter`,
+            body: `${was} was never filled and is replaced by a stronger opposite signal.`, dedupeKey: `rev:${cur.id}`, url: "/signals" });
+        }
+      }
       const ins = await q1<{ id: number }>(
         `INSERT INTO signals(strategy,version_id,timeframe,horizon,side,bar_ts,price,entry_low,entry_high,stop,target,rr,tier,model_confidence,stats,explanation,valid_until,max_hold_until,regime)
          VALUES($1,$2,$3,$4,$5,to_timestamp($6/1000.0),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,to_timestamp($17/1000.0),to_timestamp($18/1000.0),$19)
@@ -154,11 +171,6 @@ export async function tick(log: (s: string) => void = () => {}) {
         ].join("\n"),
         dedupeKey: `sig:${ins.id}`, url: `/signals#s${ins.id}`, payload: { signalId: ins.id },
       });
-      // opposing open signals on the same horizon are now in doubt
-      const opp = await q<any>(`SELECT id, strategy, timeframe FROM signals WHERE status IN ('pending','open') AND horizon=$1 AND side<>$2 AND id<>$3`, [sg.horizon, sg.side, ins.id]);
-      for (const o of opp)
-        await raiseAlert({ kind: "invalidation", severity: sg.tier === "C" ? "low" : "medium", horizon: sg.horizon, title: `Opposite signal: consider closing #${o.id} (${o.strategy} ${o.timeframe})`,
-          body: `New ${act} #${ins.id} points the other way on the same horizon. Not an automatic exit, but re-check #${o.id}.`, dedupeKey: `conf:${o.id}:${ins.id}`, url: "/signals" });
     }
   }
 

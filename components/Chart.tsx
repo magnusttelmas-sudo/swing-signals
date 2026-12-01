@@ -14,6 +14,7 @@ type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; t
 const TFS = ["5min", "15min", "1h", "4h", "1day", "1week"];
 const C = { up: "#0a9b6a", down: "#e0484d", gold: "#b07d2b", grid: "#f1f1f4", text: "#86868b", blue: "#2f6fec", violet: "#8b5cf6" };
 const ts = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
+const tfl = (x?: string) => (x ?? "").replace("min", "m").replace("1day", "1D").replace("1week", "1W");
 
 export default function Chart({ initialTf = "1h", compact = false, height = 520 }: { initialTf?: string; compact?: boolean; height?: number }) {
   const box = useRef<HTMLDivElement>(null);
@@ -92,6 +93,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     const last = bt[bt.length - 1] ?? 0;
     const sigBars = new Set<number>();
     const liveGroups = new Map<string, Trade[]>();
+    const tapTargets = new Map<number, Trade>(); // candle time → trade, for tap-to-inspect
     for (const t of data.trades) {
       if (t.entry_ts < first || (t.kind === "live" && t.entry_ts > last + 36e5 * 24 * 7)) continue;
       if (t.kind === "live") t.entry_ts = snap(t.entry_ts);
@@ -103,10 +105,12 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
         const k = `${t.entry_ts}|${t.side}`;
         liveGroups.set(k, [...(liveGroups.get(k) ?? []), t]);
         sigBars.add(t.entry_ts);
+        tapTargets.set(t.entry_ts, t);
         // a trade that was actually entered and has ended gets its own CLOSE #n marker
-        if (["won", "lost", "expired"].includes(t.status ?? "") && Number.isFinite(t.exit_ts) && t.exit_ts >= first) {
+        if (["won", "lost", "expired", "reversed"].includes(t.status ?? "") && Number.isFinite(t.exit_ts) && t.exit_ts >= first) {
           const x = snap(t.exit_ts);
           sigBars.add(x);
+          tapTargets.set(x, t);
           mk.push({ time: ts(x), position: long ? "aboveBar" : "belowBar", shape: "square", color: t.r > 0 ? C.up : C.down, text: compact ? "" : `CLOSE #${t.id} ${t.r > 0 ? "+" : ""}${t.r.toFixed(1)}R` });
         }
         continue;
@@ -124,7 +128,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
     }
     for (const g of merged) {
       const long = g[0].side === "long";
-      mk.push({ time: ts(g[0].entry_ts), position: long ? "belowBar" : "aboveBar", shape: long ? "arrowUp" : "arrowDown", color: long ? C.up : C.down, text: compact ? "" : `${long ? "BUY" : "SHORT"} ${g.map((x) => `#${x.id}`).join(" ")}` });
+      mk.push({ time: ts(g[0].entry_ts), position: long ? "belowBar" : "aboveBar", shape: long ? "arrowUp" : "arrowDown", color: long ? C.up : C.down, text: compact ? "" : g.map((x) => `${long ? "BUY" : "SHORT"} #${x.id} · ${tfl(x.src_tf)}`).join(" / ") });
     }
     if (ov.wait && data.checks?.length) {
       // one grey dot per recent candle where the bot checked and had nothing to do
@@ -133,6 +137,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       const wb = [...done].sort((a, b) => a - b).slice(-40);
       wb.forEach((b, i) => mk.push({ time: ts(b), position: "inBar", shape: "circle", size: 0.4, color: "#b4b4bb", text: i === wb.length - 1 && !compact ? "WAIT" : "" }));
     }
+    ch.subscribeClick((p) => { const hit = p.time != null ? tapTargets.get((p.time as number) * 1000) : undefined; if (hit) setSel(hit); });
     mk.sort((a, b) => (a.time as number) - (b.time as number));
     createSeriesMarkers(cs, mk);
     // smart zoom: fixed candle width, so any screen opens on the latest candles at a readable size
@@ -174,11 +179,28 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       {err && <div className="note bad">Could not load {tf} bars: {err}</div>}
       {data && !data.bars.length && <div className="note">No {tf} data stored yet. Run the backfill (see Settings → Data).</div>}
       <div ref={box} className="chart-box" style={{ height }} />
+      {sel?.kind === "live" && (
+        <div className="panel"><div className="panel-b">
+          <div className="row between">
+            <b className={sel.side === "long" ? "up" : "down"}>{sel.side === "long" ? "BUY" : "SHORT"} #{sel.id} · {tfl(sel.src_tf)} · tier {sel.tier}</b>
+            <button className="btn" onClick={() => setSel(null)}>✕</button>
+          </div>
+          <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
+            {sel.strategy} · opened {new Date(sel.entry_ts).toISOString().slice(5, 16).replace("T", " ")} UTC · status <b>{["won", "lost", "expired", "reversed"].includes(sel.status ?? "") ? `closed (${sel.status})` : sel.status}</b>
+          </div>
+          <div className="row" style={{ gap: 14, marginTop: 6, fontSize: 13 }}>
+            <span>Entry <b>{sel.entry.toFixed(2)}</b></span><span className="down">SL <b>{sel.stop.toFixed(2)}</b></span><span className="up">TP <b>{sel.target.toFixed(2)}</b></span>
+            {Number.isFinite(sel.exit) && <span>Closed at <b>{sel.exit.toFixed(2)}</b> ({sel.r > 0 ? "+" : ""}{sel.r.toFixed(2)}R)</span>}
+          </div>
+          {sel.tier === "C" && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Tier C: didn't pass the statistical test — informational only.</div>}
+          <a href={`/signals#s${sel.id}`} style={{ fontSize: 13 }}>Full explanation →</a>
+        </div></div>
+      )}
       {!compact && data && (
         <div className="row muted" style={{ fontSize: 11 }}>
           <span>Source: {data.sources.join(", ") || "—"}</span>
           {synthetic && <span className="chip warn">includes ratio-adjusted COMEX futures history</span>}
-          <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · ▲ BUY #n / ▼ SHORT #n = open a trade (all timeframes) · ■ CLOSE #n = exit that trade · grey dot = bot checked, WAIT · squares = exits</span>
+          <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · Tap a marker for details · ▲ BUY #n / ▼ SHORT #n = open trade n (timeframe shown) · ■ CLOSE #n = exit that trade · grey dot = bot checked, WAIT · squares = exits</span>
         </div>
       )}
       {!compact && (
