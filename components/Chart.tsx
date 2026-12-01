@@ -1,0 +1,171 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  createChart, CandlestickSeries, LineSeries, HistogramSeries, createSeriesMarkers, LineStyle,
+  type IChartApi, type ISeriesApi, type UTCTimestamp, type SeriesMarker, type Time, type IPriceLine,
+} from "lightweight-charts";
+import { sma, ema, bollinger, rsi, macd } from "@/lib/quant/indicators";
+
+type Bar = { t: number; o: number; h: number; l: number; c: number; src?: string };
+type Lvl = { price: number; type: string; touches: number };
+type Trade = { id: number; strategy: string; side: string; entry_ts: number; exit_ts: number; entry: number; exit: number; stop: number; target: number; r: number; outcome: string; kind: "backtest" | "live"; tier?: string; status?: string };
+type Payload = { bars: Bar[]; levels: { supports: Lvl[]; resistances: Lvl[] }; trades: Trade[]; sources: string[] };
+
+const TFS = ["5min", "15min", "1h", "4h", "1day", "1week"];
+const C = { up: "#2fbf8f", down: "#ef5a5f", gold: "#d6a84e", grid: "#161a1f", text: "#8b939e", blue: "#5b9cf0", violet: "#a58cf0" };
+const ts = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
+
+export default function Chart({ initialTf = "1h", compact = false, height = 520 }: { initialTf?: string; compact?: boolean; height?: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  const chart = useRef<IChartApi | null>(null);
+  const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const focusLines = useRef<IPriceLine[]>([]);
+  const [tf, setTf] = useState(initialTf);
+  const [data, setData] = useState<Payload | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [ov, setOv] = useState({ sma: true, bb: false, ema: false, levels: true, trades: false, live: true, rsi: !compact, macd: false });
+  const [sel, setSel] = useState<Trade | null>(null);
+
+  useEffect(() => {
+    let dead = false;
+    setErr(null);
+    fetch(`/api/bars?tf=${tf}&limit=${compact ? 300 : 1500}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.statusText)))
+      .then((j) => !dead && setData(j))
+      .catch((e) => !dead && setErr(String(e)));
+    return () => { dead = true; };
+  }, [tf, compact]);
+
+  const ind = useMemo(() => {
+    if (!data?.bars.length) return null;
+    const c = data.bars.map((b) => b.c);
+    return { s50: sma(c, 50), s200: sma(c, 200), e20: ema(c, 20), bb: bollinger(c, 20, 2), r: rsi(c, 14), m: macd(c) };
+  }, [data]);
+
+  useEffect(() => {
+    if (!box.current || !data || !ind) return;
+    chart.current?.remove();
+    const ch = createChart(box.current, {
+      autoSize: true,
+      layout: { background: { color: "transparent" }, textColor: C.text, fontFamily: "ui-monospace, SF Mono, Menlo, monospace", fontSize: 11, attributionLogo: true, panes: { separatorColor: "#1f242b" } },
+      grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+      rightPriceScale: { borderColor: "#1f242b" },
+      timeScale: { borderColor: "#1f242b", timeVisible: !["1day", "1week"].includes(tf), secondsVisible: false, rightOffset: 6 },
+      crosshair: { mode: 0 },
+    });
+    chart.current = ch;
+    const cs = ch.addSeries(CandlestickSeries, { upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down, priceLineColor: C.gold });
+    candles.current = cs;
+    cs.setData(data.bars.map((b) => ({ time: ts(b.t), open: b.o, high: b.h, low: b.l, close: b.c })));
+    const line = (vals: Float64Array, color: string, pane = 0, width: 1 | 2 = 1, style: LineStyle = LineStyle.Solid) => {
+      const s = ch.addSeries(LineSeries, { color, lineWidth: width, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, pane);
+      s.setData(data.bars.map((b, i) => (Number.isFinite(vals[i]) ? { time: ts(b.t), value: vals[i] } : { time: ts(b.t) })));
+      return s;
+    };
+    if (ov.sma) { line(ind.s50, C.blue); line(ind.s200, C.violet, 0, 2); }
+    if (ov.ema) line(ind.e20, C.gold);
+    if (ov.bb) { line(ind.bb.upper, "#4b5563", 0, 1, LineStyle.Dashed); line(ind.bb.lower, "#4b5563", 0, 1, LineStyle.Dashed); line(ind.bb.mid, "#374151"); }
+    let pane = 1;
+    if (ov.rsi) {
+      const r = line(ind.r, C.gold, pane);
+      r.createPriceLine({ price: 70, color: "#3a4049", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      r.createPriceLine({ price: 30, color: "#3a4049", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      pane++;
+    }
+    if (ov.macd) {
+      const h = ch.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane);
+      h.setData(data.bars.map((b, i) => (Number.isFinite(ind.m.hist[i]) ? { time: ts(b.t), value: ind.m.hist[i], color: ind.m.hist[i] >= 0 ? "rgba(47,191,143,.5)" : "rgba(239,90,95,.5)" } : { time: ts(b.t) })));
+      line(ind.m.line, C.blue, pane); line(ind.m.signal, C.gold, pane);
+      pane++;
+    }
+    const panes = ch.panes();
+    for (let k = 1; k < panes.length; k++) panes[k].setHeight(compact ? 60 : 110);
+    if (ov.levels) {
+      for (const l of [...data.levels.supports, ...data.levels.resistances])
+        cs.createPriceLine({ price: l.price, color: l.type === "support" ? "rgba(47,191,143,.55)" : "rgba(239,90,95,.55)", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: !compact, title: compact ? "" : `${l.type === "support" ? "S" : "R"}×${l.touches}` });
+    }
+    const first = data.bars[0]?.t ?? 0;
+    const mk: SeriesMarker<Time>[] = [];
+    for (const t of data.trades) {
+      if (t.entry_ts < first) continue;
+      if (t.kind === "backtest" && !ov.trades) continue;
+      if (t.kind === "live" && !ov.live) continue;
+      const long = t.side === "long";
+      mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: t.kind === "live" ? "circle" : long ? "arrowUp" : "arrowDown", color: t.kind === "live" ? C.gold : long ? C.up : C.down, text: t.kind === "live" ? `${long ? "BUY" : "SELL"} ${t.tier ?? ""}` : "" });
+      if (t.kind === "backtest" && Number.isFinite(t.exit_ts)) mk.push({ time: ts(t.exit_ts), position: long ? "aboveBar" : "belowBar", shape: "square", size: 0.5, color: t.r > 0 ? C.up : C.down, text: compact ? "" : `${t.r > 0 ? "+" : ""}${t.r.toFixed(1)}R` });
+    }
+    mk.sort((a, b) => (a.time as number) - (b.time as number));
+    createSeriesMarkers(cs, mk);
+    ch.timeScale().scrollToRealTime();
+    return () => { ch.remove(); chart.current = null; };
+  }, [data, ind, ov, compact, tf]);
+
+  function focus(t: Trade) {
+    setSel(t);
+    const ch = chart.current, cs = candles.current;
+    if (!ch || !cs) return;
+    focusLines.current.forEach((l) => cs.removePriceLine(l));
+    focusLines.current = [
+      cs.createPriceLine({ price: t.entry, color: C.gold, lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: "entry" }),
+      cs.createPriceLine({ price: t.stop, color: C.down, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "stop" }),
+      cs.createPriceLine({ price: t.target, color: C.up, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "target" }),
+    ];
+    const span = Math.max(t.exit_ts - t.entry_ts, 36e5 * 4) * 3;
+    ch.timeScale().setVisibleRange({ from: ts(t.entry_ts - span), to: ts((Number.isFinite(t.exit_ts) ? t.exit_ts : Date.now()) + span) });
+  }
+
+  const tog = (k: keyof typeof ov) => setOv((o) => ({ ...o, [k]: !o[k] }));
+  const visTrades = (data?.trades ?? []).filter((t) => t.entry_ts >= (data?.bars[0]?.t ?? 0)).slice(-60).reverse();
+  const synthetic = data?.sources.some((s) => s?.startsWith("yahoo"));
+
+  return (
+    <div className="stack">
+      <div className="row between">
+        <div className="seg">{TFS.map((x) => <button key={x} className={tf === x ? "on" : ""} onClick={() => setTf(x)}>{x.replace("min", "m").replace("1day", "1D").replace("1week", "1W")}</button>)}</div>
+        {!compact && (
+          <div className="row" style={{ gap: 12 }}>
+            {([["sma", "SMA 50/200"], ["ema", "EMA 20"], ["bb", "Bollinger"], ["levels", "S/R"], ["rsi", "RSI"], ["macd", "MACD"], ["trades", "Backtest trades"], ["live", "Live signals"]] as const).map(([k, l]) => (
+              <label key={k} className="check"><input type="checkbox" checked={ov[k]} onChange={() => tog(k)} />{l}</label>
+            ))}
+          </div>
+        )}
+      </div>
+      {err && <div className="note bad">Could not load {tf} bars: {err}</div>}
+      {data && !data.bars.length && <div className="note">No {tf} data stored yet. Run the backfill (see Settings → Data).</div>}
+      <div ref={box} className="chart-box" style={{ height }} />
+      {!compact && data && (
+        <div className="row muted" style={{ fontSize: 11 }}>
+          <span>Source: {data.sources.join(", ") || "—"}</span>
+          {synthetic && <span className="chip warn">includes ratio-adjusted COMEX futures history</span>}
+          <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · ● = live signals · squares = exits</span>
+        </div>
+      )}
+      {!compact && (
+        <div className="panel">
+          <div className="panel-h"><h3>Signal &amp; trade inspector ({tf})</h3>{sel && <span className="muted">Selected: {sel.strategy} {sel.side} · {sel.outcome} · {sel.r.toFixed(2)}R</span>}</div>
+          <div className="panel-b tight scroll" style={{ maxHeight: 300 }}>
+            {visTrades.length ? (
+              <table className="t">
+                <thead><tr><th>Type</th><th>Strategy</th><th>Side</th><th>Entry time (UTC)</th><th className="r">Entry</th><th className="r">Stop</th><th className="r">Target</th><th className="r">Exit</th><th>Outcome</th><th className="r">R</th></tr></thead>
+                <tbody>
+                  {visTrades.map((t) => (
+                    <tr key={`${t.kind}${t.id}`} onClick={() => focus(t)} style={{ cursor: "pointer" }}>
+                      <td>{t.kind === "live" ? <span className="chip gold">live {t.tier}</span> : <span className="chip">backtest</span>}</td>
+                      <td>{t.strategy}</td>
+                      <td className={t.side === "long" ? "up" : "down"}>{t.side}</td>
+                      <td className="mono">{new Date(t.entry_ts).toISOString().slice(0, 16).replace("T", " ")}</td>
+                      <td className="r">{t.entry.toFixed(2)}</td><td className="r">{t.stop.toFixed(2)}</td><td className="r">{t.target.toFixed(2)}</td>
+                      <td className="r">{Number.isFinite(t.exit) ? t.exit.toFixed(2) : "—"}</td>
+                      <td>{t.outcome}</td>
+                      <td className={`r ${t.r > 0 ? "up" : t.r < 0 ? "down" : ""}`}>{Number.isFinite(t.r) ? t.r.toFixed(2) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <div className="empty">No signals or walk-forward trades in this window.</div>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

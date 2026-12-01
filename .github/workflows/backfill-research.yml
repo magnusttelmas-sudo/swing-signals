@@ -1,0 +1,28 @@
+# Manual: first-time historical backfill + full research run. Also usable any time to force a refresh.
+# Runs on GitHub's servers (no time limit, and Yahoo is reachable here for the DXY / futures fallback).
+name: Backfill & research
+on:
+  workflow_dispatch:
+    inputs:
+      backfill:
+        description: "Run the historical backfill first (~25 Twelve Data credits)"
+        type: boolean
+        default: true
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run db:migrate
+      - if: ${{ inputs.backfill }}
+        run: npm run backfill
+      - run: npm run research
