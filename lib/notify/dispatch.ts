@@ -25,13 +25,15 @@ export async function raiseAlert(a: AlertInput, opts: { forceDeliver?: boolean }
     if (a.horizon && !(s.horizons as any)[a.horizon]) reasons.push(`horizon ${a.horizon} muted`);
     if (a.tier && TIER_RANK[a.tier] < TIER_RANK[s.minTier]) reasons.push(`tier ${a.tier} below minimum ${s.minTier}`);
     if (a.severity === "low" && a.kind !== "signal") reasons.push("low severity: logged only");
-    if (s.quietHoursUtc) {
+    // BUY/SELL calls and trade exits are the point of the app: never held back by quiet hours or the daily cap
+    const trade = a.kind === "signal" || a.kind === "outcome";
+    if (s.quietHoursUtc && !trade) {
       const h = new Date().getUTCHours(), [qa, qb] = s.quietHoursUtc;
       const inQuiet = qa <= qb ? h >= qa && h < qb : h >= qa || h < qb;
       if (inQuiet && a.severity !== "high") reasons.push("quiet hours");
     }
     const sent = await q1<{ n: number }>(`SELECT count(*)::int n FROM alerts WHERE created_at > now() - interval '24 hours' AND (delivered ? 'push' OR delivered ? 'email')`);
-    if ((sent?.n ?? 0) >= s.maxPerDay) reasons.push("daily cap reached");
+    if (!trade && (sent?.n ?? 0) >= s.maxPerDay) reasons.push("daily cap reached");
   }
   if (reasons.length) {
     await q(`UPDATE alerts SET delivered=$2 WHERE id=$1`, [row.id, JSON.stringify({ suppressed: reasons })]);
