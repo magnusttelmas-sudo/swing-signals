@@ -122,3 +122,22 @@ describe("signal tiers on pure noise", () => {
     expect(b / total).toBeLessThan(0.2);
   });
 });
+
+import { buildOutlook } from "../lib/analyst/outlook";
+describe("outlook", () => {
+  const now = Date.UTC(2026, 11, 1, 22, 5);
+  const h1 = Array.from({ length: 8 }, (_, i) => ({ t: now - (8 - i) * 36e5 - 3e5, h: 3620, l: 3594, c: 3607 }));
+  const base = { now, price: 3607, h1, trend: { daily: "down", h4: "down", h1: "range" }, trade: null, events: [] };
+  it("waits inside the range and leans with the trend", () => {
+    const o = buildOutlook(base);
+    expect(o.next2h.action).toBe("WAIT");
+    expect(o.today.action).toBe("WAIT · lean SHORT");
+    expect(o.triggers[1].against).toBe(true); // BUY breakout fights a down trend
+    expect(o.range).toEqual({ lo: 3594, hi: 3620 });
+  });
+  it("holds an open trade, but says wait right before a big event", () => {
+    const trade = { id: 5, side: "short", horizon: "short", timeframe: "4h", stop: 3652, target: 3478 };
+    expect(buildOutlook({ ...base, trade }).next2h.action).toBe("HOLD SHORT #5");
+    expect(buildOutlook({ ...base, trade, events: [{ ts: now + 30 * 6e4, title: "NFP" }] }).next2h.action).toBe("WAIT");
+  });
+});

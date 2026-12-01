@@ -214,6 +214,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       {err && <div className="note bad">Could not load {tf} bars: {err}</div>}
       {data && !data.bars.length && <div className="note">No {tf} data stored yet. Run the backfill (see Settings → Data).</div>}
       <div ref={box} className="chart-box" style={{ height }} />
+      <OutlookBox />
       {data && <TradeBox plan={data.plan} sel={sel?.kind === "live" && sel.id !== data.plan?.id ? sel : null} clear={() => setSel(null)} live={live?.stale ? null : live?.price ?? null} lastCheck={data.checks?.[data.checks.length - 1]} />}
       {!compact && data && (
         <div className="row muted" style={{ fontSize: 11 }}>
@@ -301,6 +302,40 @@ function TradeBox({ plan, sel, clear, live, lastCheck }: { plan: any; sel: Trade
       </div>
       {plan.size.warnings.map((w: string) => <div key={w} className="note warn" style={{ fontSize: 12 }}>{w}</div>)}
       <div className="muted" style={{ fontSize: 12 }}>Telegram sends “CLOSE #{plan.id}” when it's time to exit. Size uses your risk settings (Settings → Risk).</div>
+    </div></div>
+  );
+}
+
+function OutlookBox() {
+  const [o, setO] = useState<any>(null);
+  useEffect(() => {
+    const load = () => !document.hidden && fetch("/api/outlook", { cache: "no-store" }).then((r) => r.json()).then(setO).catch(() => {});
+    load();
+    const id = setInterval(load, 60_000);
+    return () => clearInterval(id);
+  }, []);
+  if (!o) return null;
+  const color = (a: string) => (/BUY/.test(a) ? C.up : /SHORT/.test(a) ? C.down : "#1d1d1f");
+  const Cell = ({ title, v }: { title: string; v: { action: string; why: string } }) => (
+    <div style={{ flex: "1 1 260px" }}>
+      <div className="muted" style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: 0.5 }}>{title}</div>
+      <div style={{ fontSize: 22, fontWeight: 800, color: color(v.action) }}>{v.action}</div>
+      <div style={{ fontSize: 14 }}>{v.why}</div>
+    </div>
+  );
+  return (
+    <div className="panel"><div className="panel-b stack" style={{ gap: 10 }}>
+      <div className="row" style={{ gap: 20, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <Cell title="Next 2 hours" v={o.next2h} />
+        <Cell title="Today" v={o.today} />
+      </div>
+      <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+        {o.triggers.map((t: any) => (
+          <div key={t.side}><b className={t.side === "BUY" ? "up" : "down"}>{t.side}</b> if a {t.when} → stop {t.stop}, targets {t.targets}{t.against ? " (against the trend: smaller size)" : ""}</div>
+        ))}
+      </div>
+      {o.event && <div className="note warn" style={{ fontSize: 13 }}>⚠️ {o.event.title} at {when(o.event.ts)}: expect a big move, avoid new trades just before it.</div>}
+      <div className="muted" style={{ fontSize: 11 }}>Updated {new Date(o.updated).toLocaleTimeString()} · refreshes every minute · range triggers are rules-based, not a tested signal; the trade box below is the bot's actual call.</div>
     </div></div>
   );
 }
