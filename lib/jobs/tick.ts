@@ -143,6 +143,7 @@ export async function tick(log: (s: string) => void = () => {}) {
         kind: "signal", severity: sg.tier === "A" ? "high" : sg.tier === "B" ? "medium" : "low", horizon: sg.horizon, tier: sg.tier,
         title: `${act} XAU/USD · ${sg.timeframe} · tier ${sg.tier}`,
         body: [
+          ...(sg.tier === "C" ? ["⚠️ Tier C — not statistically supported (informational)"] : []),
           `Price ${fx(sg.price)} | Entry ${fx(sg.entryLow)}–${fx(sg.entryHigh)}`,
           `SL ${fx(sg.stop)} | TP ${fx(sg.target)} | R:R 1:${fx(sg.rr, 1)}`,
           `OOS win ${fx(sg.stats.winRate * 100, 0)}% (n=${sg.stats.n}, need ${fx(sg.stats.breakeven * 100, 0)}%) | exp ${fx(sg.stats.expectancyR)}R`,

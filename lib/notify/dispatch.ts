@@ -24,7 +24,7 @@ export async function raiseAlert(a: AlertInput, opts: { forceDeliver?: boolean }
     if (!s.kinds[a.kind]) reasons.push(`kind ${a.kind} muted`);
     if (a.horizon && !(s.horizons as any)[a.horizon]) reasons.push(`horizon ${a.horizon} muted`);
     if (a.tier && TIER_RANK[a.tier] < TIER_RANK[s.minTier]) reasons.push(`tier ${a.tier} below minimum ${s.minTier}`);
-    if (a.severity === "low") reasons.push("low severity: logged only");
+    if (a.severity === "low" && a.kind !== "signal") reasons.push("low severity: logged only");
     if (s.quietHoursUtc) {
       const h = new Date().getUTCHours(), [qa, qb] = s.quietHoursUtc;
       const inQuiet = qa <= qb ? h >= qa && h < qb : h >= qa || h < qb;
