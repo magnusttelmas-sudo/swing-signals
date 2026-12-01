@@ -108,12 +108,12 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: long ? "arrowUp" : "arrowDown", color: long ? C.up : C.down, text: "" });
       if (t.kind === "backtest" && Number.isFinite(t.exit_ts)) mk.push({ time: ts(t.exit_ts), position: long ? "aboveBar" : "belowBar", shape: "square", size: 0.5, color: t.r > 0 ? C.up : C.down, text: compact ? "" : `${t.r > 0 ? "+" : ""}${t.r.toFixed(1)}R` });
     }
-    // merge same-direction signals within 3 candles of each other into one marker so labels never stack
+    // merge same-direction signals within 6 candles of each other into one marker so labels never stack
     const bi = new Map(bt.map((t, i) => [t, i]));
     const merged: Trade[][] = [];
     for (const g of [...liveGroups.values()].sort((a, b) => a[0].entry_ts - b[0].entry_ts)) {
       const prev = merged[merged.length - 1];
-      const near = prev && prev[0].side === g[0].side && Math.abs((bi.get(g[0].entry_ts) ?? 0) - (bi.get(prev[prev.length - 1].entry_ts) ?? 0)) <= 3;
+      const near = prev && prev[0].side === g[0].side && Math.abs((bi.get(g[0].entry_ts) ?? 0) - (bi.get(prev[prev.length - 1].entry_ts) ?? 0)) <= 6;
       if (near) prev.push(...g); else merged.push([...g]);
     }
     for (const g of merged) {
