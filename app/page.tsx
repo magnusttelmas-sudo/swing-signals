@@ -22,7 +22,7 @@ export default async function Terminal() {
           return (
             <div key={v.horizon} className={`panel verdict ${v.action === "BUY" ? "buy" : v.action === "SELL" ? "sell" : "none"}`}>
               <div className="row between"><span className="muted" style={{ textTransform: "uppercase", letterSpacing: ".08em", fontSize: 11 }}>{v.label}</span>{s && <span className={`tier ${s.tier}`}>{s.tier}</span>}</div>
-              <div className="act">{v.action}</div>
+              <div className="act">{v.action === "SELL" ? "SHORT" : v.action}</div>
               <div className="dim">{v.reason}</div>
               {s && (
                 <div className="kv" style={{ marginTop: 4 }}>
@@ -109,7 +109,7 @@ export default async function Terminal() {
               {sigs.length ? (
                 <table className="t"><tbody>
                   {sigs.slice(0, 6).map((s: any) => (
-                    <tr key={s.id}><td><span className={`tier ${s.tier}`}>{s.tier}</span></td><td className={s.side === "long" ? "up" : "down"}>{s.side === "long" ? "BUY" : "SELL"}</td><td>{sname(s.strategy)}</td><td className="muted">{s.timeframe}</td><td className="r">{f2(s.price)}</td><td className="muted">{s.status}</td></tr>
+                    <tr key={s.id}><td><span className={`tier ${s.tier}`}>{s.tier}</span></td><td className={s.side === "long" ? "up" : "down"}>{s.side === "long" ? "BUY" : "SHORT"} #{s.id}</td><td>{sname(s.strategy)}</td><td className="muted">{s.timeframe}</td><td className="r">{f2(s.price)}</td><td className="muted">{s.status}</td></tr>
                   ))}
                 </tbody></table>
               ) : <div className="empty">No active signals. Standing aside is a position.</div>}

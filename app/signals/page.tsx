@@ -18,13 +18,13 @@ export default async function Signals() {
       {!supported.length && <div className="note">No statistically supported signal is active. <b>HOLD / NO TRADE.</b> {info.length ? `${info.length} unsupported (tier C) trigger(s) shown below for information only.` : ""}</div>}
       {[...supported, ...info].map((s: any) => s.tier === "C" ? (
         <details key={s.id} id={`s${s.id}`} className="panel">
-          <summary className="panel-h" style={{ display: "flex" }}><span className="row"><span className="tier C">C</span><span className={s.side === "long" ? "up" : "down"}>{s.side === "long" ? "BUY" : "SELL"}</span>{sname(s.strategy)} <span className="chip">{s.timeframe}</span><span className="muted">unsupported trigger, informational only · OOS {f2(s.stats.expectancyR)}R/trade, n={s.stats.n}</span></span></summary>
+          <summary className="panel-h" style={{ display: "flex" }}><span className="row"><span className="tier C">C</span><span className={s.side === "long" ? "up" : "down"}>{s.side === "long" ? "BUY" : "SHORT"} #{s.id}</span>{sname(s.strategy)} <span className="chip">{s.timeframe}</span><span className="muted">unsupported trigger, informational only · OOS {f2(s.stats.expectancyR)}R/trade, n={s.stats.n}</span></span></summary>
           <SignalBody s={s} risk={risk} cost={cost} />
         </details>
       ) : (
         <div key={s.id} id={`s${s.id}`} className="panel">
           <div className="panel-h">
-            <div className="row"><span className={`tier ${s.tier}`}>{s.tier}</span><b className={s.side === "long" ? "up" : "down"} style={{ fontSize: 15 }}>{s.side === "long" ? "BUY" : "SELL"}</b><b>{sname(s.strategy)}</b><span className="chip">{s.timeframe}</span><span className="chip">{s.horizon}</span><span className="chip">{s.status}</span></div>
+            <div className="row"><span className={`tier ${s.tier}`}>{s.tier}</span><b className={s.side === "long" ? "up" : "down"} style={{ fontSize: 15 }}>{s.side === "long" ? "BUY" : "SHORT"} #{s.id}</b><b>{sname(s.strategy)}</b><span className="chip">{s.timeframe}</span><span className="chip">{s.horizon}</span><span className="chip">{s.status}</span></div>
             <span className="muted mono">#{s.id} · {utc(s.bar_ts)} UTC · {ago(s.created_at)}</span>
           </div>
           <SignalBody s={s} risk={risk} cost={cost} />

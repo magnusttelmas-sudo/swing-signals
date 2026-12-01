@@ -65,14 +65,14 @@ export async function tick(log: (s: string) => void = () => {}) {
     await q(`UPDATE signals SET status=$2, filled_at=COALESCE(to_timestamp($3/1000.0), filled_at), fill_price=COALESCE($4, fill_price),
       closed_at=to_timestamp($5/1000.0), exit_price=$6, r_multiple=$7 WHERE id=$1`,
       [u.id, u.status, u.filled_at ?? null, u.fill_price ?? null, u.closed_at ?? null, u.exit_price ?? null, u.r_multiple ?? null]);
-    const label = `${s.side === "long" ? "BUY" : "SELL"} ${s.strategy} ${s.timeframe}`;
+    const label = `${s.side === "long" ? "BUY" : "SHORT"} #${s.id} (${s.strategy} ${s.timeframe})`;
     if (u.status === "invalidated" || u.status === "unfilled")
       await raiseAlert({ kind: "invalidation", severity: u.status === "invalidated" ? "medium" : "low", horizon: s.horizon, tier: s.tier,
-        title: `Signal ${u.status}: ${label}`, body: `${u.note}. Signal #${s.id} is no longer valid.`, dedupeKey: `inv:${s.id}`, url: "/signals" });
+        title: `CANCEL ${label} — don't enter`, body: `${u.note}. Never entered, so there is nothing to close.`, dedupeKey: `inv:${s.id}`, url: "/signals" });
     else if (u.status === "won" || u.status === "lost" || u.status === "expired")
       await raiseAlert({ kind: "outcome", severity: "medium", horizon: s.horizon, tier: s.tier,
-        title: `${u.status === "won" ? "Target hit" : u.status === "lost" ? "Stopped out" : "Time exit"}: ${label} (${fx(u.r_multiple ?? NaN)}R)`,
-        body: `${u.note} at ${fx(u.exit_price ?? NaN)}. Entry ${fx(u.fill_price ?? NaN)}.`, dedupeKey: `out:${s.id}`, url: "/signals" });
+        title: `CLOSE #${s.id} now — ${u.status === "won" ? "target hit" : u.status === "lost" ? "stop hit" : "time exit"} (${fx(u.r_multiple ?? NaN)}R)`,
+        body: `Close your ${label} position. ${u.note} at ${fx(u.exit_price ?? NaN)}. Entry was ${fx(u.fill_price ?? NaN)}.`, dedupeKey: `out:${s.id}`, url: "/signals" });
   }
 
   // ---------- 3. new signals on freshly closed bars
@@ -140,24 +140,25 @@ export async function tick(log: (s: string) => void = () => {}) {
       );
       if (!ins) continue;
       created++;
-      const act = sg.side === "long" ? "BUY" : "SELL";
+      const act = sg.side === "long" ? "BUY" : "SHORT";
       await raiseAlert({
         kind: "signal", severity: sg.tier === "A" ? "high" : sg.tier === "B" ? "medium" : "low", horizon: sg.horizon, tier: sg.tier,
-        title: `${act} XAU/USD · ${sg.timeframe} · tier ${sg.tier}`,
+        title: `${act} #${ins.id} · XAU/USD · ${sg.timeframe} · tier ${sg.tier}`,
         body: [
           ...(sg.tier === "C" ? ["⚠️ Tier C — not statistically supported (informational)"] : []),
           `Price ${fx(sg.price)} | Entry ${fx(sg.entryLow)}–${fx(sg.entryHigh)}`,
           `SL ${fx(sg.stop)} | TP ${fx(sg.target)} | R:R 1:${fx(sg.rr, 1)}`,
           `OOS win ${fx(sg.stats.winRate * 100, 0)}% (n=${sg.stats.n}, need ${fx(sg.stats.breakeven * 100, 0)}%) | exp ${fx(sg.stats.expectancyR)}R`,
           `${sg.strategy}: ${sg.explanation.why[0] ?? ""}`,
+          `You'll get "CLOSE #${ins.id}" when it's time to exit.`,
         ].join("\n"),
         dedupeKey: `sig:${ins.id}`, url: `/signals#s${ins.id}`, payload: { signalId: ins.id },
       });
       // opposing open signals on the same horizon are now in doubt
       const opp = await q<any>(`SELECT id, strategy, timeframe FROM signals WHERE status IN ('pending','open') AND horizon=$1 AND side<>$2 AND id<>$3`, [sg.horizon, sg.side, ins.id]);
       for (const o of opp)
-        await raiseAlert({ kind: "invalidation", severity: sg.tier === "C" ? "low" : "medium", horizon: sg.horizon, title: `Conflict: new ${act} vs open #${o.id} (${o.strategy} ${o.timeframe})`,
-          body: `A new opposite-direction signal fired on the same horizon. Re-check signal #${o.id}.`, dedupeKey: `conf:${o.id}:${ins.id}`, url: "/signals" });
+        await raiseAlert({ kind: "invalidation", severity: sg.tier === "C" ? "low" : "medium", horizon: sg.horizon, title: `Opposite signal: consider closing #${o.id} (${o.strategy} ${o.timeframe})`,
+          body: `New ${act} #${ins.id} points the other way on the same horizon. Not an automatic exit, but re-check #${o.id}.`, dedupeKey: `conf:${o.id}:${ins.id}`, url: "/signals" });
     }
   }
 

@@ -103,6 +103,12 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
         const k = `${t.entry_ts}|${t.side}`;
         liveGroups.set(k, [...(liveGroups.get(k) ?? []), t]);
         sigBars.add(t.entry_ts);
+        // a trade that was actually entered and has ended gets its own CLOSE #n marker
+        if (["won", "lost", "expired"].includes(t.status ?? "") && Number.isFinite(t.exit_ts) && t.exit_ts >= first) {
+          const x = snap(t.exit_ts);
+          sigBars.add(x);
+          mk.push({ time: ts(x), position: long ? "aboveBar" : "belowBar", shape: "square", color: t.r > 0 ? C.up : C.down, text: compact ? "" : `CLOSE #${t.id} ${t.r > 0 ? "+" : ""}${t.r.toFixed(1)}R` });
+        }
         continue;
       }
       mk.push({ time: ts(t.entry_ts), position: long ? "belowBar" : "aboveBar", shape: long ? "arrowUp" : "arrowDown", color: long ? C.up : C.down, text: "" });
@@ -117,8 +123,8 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
       if (near) prev.push(...g); else merged.push([...g]);
     }
     for (const g of merged) {
-      const long = g[0].side === "long", best = g.map((x) => x.tier ?? "C").sort()[0];
-      mk.push({ time: ts(g[0].entry_ts), position: long ? "belowBar" : "aboveBar", shape: "circle", color: C.gold, text: compact ? "" : `${long ? "BUY" : "SELL"} ${best}${g.length > 1 ? ` ×${g.length}` : ""}` });
+      const long = g[0].side === "long";
+      mk.push({ time: ts(g[0].entry_ts), position: long ? "belowBar" : "aboveBar", shape: long ? "arrowUp" : "arrowDown", color: long ? C.up : C.down, text: compact ? "" : `${long ? "BUY" : "SHORT"} ${g.map((x) => `#${x.id}`).join(" ")}` });
     }
     if (ov.wait && data.checks?.length) {
       // one grey dot per recent candle where the bot checked and had nothing to do
@@ -172,7 +178,7 @@ export default function Chart({ initialTf = "1h", compact = false, height = 520 
         <div className="row muted" style={{ fontSize: 11 }}>
           <span>Source: {data.sources.join(", ") || "—"}</span>
           {synthetic && <span className="chip warn">includes ratio-adjusted COMEX futures history</span>}
-          <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · ● gold = live signals (shown on every timeframe) · grey dot = bot checked, WAIT · squares = exits</span>
+          <span>· ▲▼ = walk-forward out-of-sample entries (simulated) · ▲ BUY #n / ▼ SHORT #n = open a trade (all timeframes) · ■ CLOSE #n = exit that trade · grey dot = bot checked, WAIT · squares = exits</span>
         </div>
       )}
       {!compact && (

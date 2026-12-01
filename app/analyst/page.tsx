@@ -55,7 +55,7 @@ export default async function Analyst() {
         <div className="stack">
           <div className="panel"><div className="panel-h"><h2>Recommendation by horizon</h2></div>
             <div className="panel-b"><ul className="clean">{a.verdicts.map((v: any) => (
-              <li key={v.horizon}><div className="row between"><b>{v.label}</b><span className={`chip ${v.action === "BUY" ? "up" : v.action === "SELL" ? "down" : ""}`}>{v.action}</span></div><div className="muted">{v.reason}</div></li>
+              <li key={v.horizon}><div className="row between"><b>{v.label}</b><span className={`chip ${v.action === "BUY" ? "up" : v.action === "SELL" ? "down" : ""}`}>{v.action === "SELL" ? "SHORT" : v.action}</span></div><div className="muted">{v.reason}</div></li>
             ))}</ul></div>
           </div>
           <div className="panel"><div className="panel-h"><h2>Key levels</h2></div>
