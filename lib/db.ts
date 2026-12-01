@@ -12,6 +12,9 @@ export function pool(): pg.Pool {
     const u = new URL(raw);
     const noSsl = u.searchParams.get("sslmode") === "disable";
     for (const k of [...u.searchParams.keys()]) if (k === "sslmode" || k.startsWith("supa")) u.searchParams.delete(k);
+    // Supabase session pooler (5432) pins a server connection per client; sleeping serverless instances
+    // then exhaust the pool and requests hang. Transaction mode (6543) only borrows one per query.
+    if (u.hostname.endsWith("pooler.supabase.com") && u.port === "5432") u.port = "6543";
     const url = u.toString();
     const local = /localhost|127\.0\.0\.1/.test(url) || noSsl;
     g.__aurumPool = new pg.Pool({
